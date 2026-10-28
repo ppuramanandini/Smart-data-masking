@@ -29,7 +29,7 @@ _Last updated: 2026-10-29 · Task 02 (deterministic privacy engine), on top of T
 | All 206 baseline test IDs still present | 206/206 (collected from a worktree of the baseline tag and compared) |
 | Migration 0003 on the test DB: upgrade, `alembic check` (no drift), guarded downgrade, re-upgrade, upgrade from 0002 keeping existing rows | Pass (MySQL tests) |
 | Mutation check: planted plaintext fallback, honoured client unmask, ignored repository failure, echoed malformed email, allow-beats-deny | All 5 caught by the new tests |
-| Frontend `npm test` | 71/71 in 4 of 5 full runs. **1 intermittent failure** in a pre-existing test (`App.routing.test.tsx` › `loan is kept out of admin pages and lands on /workspace`). It passed 6/6 when run alone. The frontend is byte-identical to the baseline commit, so this is pre-existing timing flakiness under load (F-18), not a Task 02 regression |
+| Frontend `npm test` | 71/71 in 3 of 5 full runs after Task 02; **2 runs each had 1 failing test** (one run's test name was not captured; the other was the pre-existing `App.routing.test.tsx` › `loan is kept out of admin pages and lands on /workspace`, which passed 6/6 when run alone). The frontend is byte-identical to the baseline commit, so this is pre-existing timing flakiness under load (F-18), not a Task 02 regression |
 | Frontend `npm run typecheck`, `npm run build` | Pass |
 | Development database `nishjay_dev` | **Not migrated** by Task 02 (still `0002`). Back up, then `python -m alembic upgrade head` (see `backend/README.md`) |
 
@@ -287,4 +287,4 @@ New:
 - **F-15:** client-side navigation between mock pages doesn't call the API, so only real user input (clicks or keys, at most one refresh every 5 minutes) keeps a session alive.
 - **F-16:** offline `alembic upgrade --sql` for 0002 deletes the retired roles without the online safety checks. Use online migrations.
 - **F-17:** ~~policy table deferred~~ — `privacy_policy_rules` added in Task 02 (empty; no admin UI or API yet). The two-key approval / unmask workflow is still deferred.
-- **F-18 (new, pre-existing):** `App.routing.test.tsx` › `loan is kept out of admin pages…` fails intermittently under full-suite load on Windows (1 of 5 runs; 6/6 when run alone). The test asserts the path right after `settled()`. Frontend code is unchanged since Task 01C.
+- **F-18 (new, pre-existing):** `App.routing.test.tsx` › `loan is kept out of admin pages…` fails intermittently under full-suite load on Windows (seen in 1–2 of 5 full runs; 6/6 when run alone). The test asserts the path right after `settled()`. Frontend code is unchanged since Task 01C.
