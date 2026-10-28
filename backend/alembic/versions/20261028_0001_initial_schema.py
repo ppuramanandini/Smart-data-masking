@@ -208,7 +208,9 @@ def upgrade() -> None:
     # ### end Alembic commands ###
 
 
-TABLES = ("support_tickets", "loans", "kyc_documents", "crm_notes", "users", "transactions", "roles", "customers")
+# 'roles' is not checked: since migration 0002 it holds reference data provisioned by migrations themselves
+# (edited in Task 01C; affects downgrade only).
+TABLES = ("support_tickets", "loans", "kyc_documents", "crm_notes", "users", "transactions", "customers")
 
 
 def _refuse_if_data_present() -> None:

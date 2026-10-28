@@ -60,7 +60,7 @@ export const SCENARIOS: Scenario[] = [
     audit: ['AUD-20261027-0904', 'AUD-20261027-0905'],
     steps: [
       { tool: 'scan_text_pii', title: 'Receive scanner finding', actor: 'agent', input: 'table=crm_notes, rows=3', output: 'Card pattern · confidence 0.97', note: 'Luhn check passed.', risk: 49 },
-      { tool: 'evaluate_risk', title: 'Evaluate exposure', actor: 'agent', input: 'roles_with_read=[support, compliance]', output: 'Risk 71 / 100', note: 'Currently visible in free text.', risk: 71 },
+      { tool: 'evaluate_risk', title: 'Evaluate exposure', actor: 'agent', input: 'roles_with_read=[support, fraud]', output: 'Risk 71 / 100', note: 'Currently visible in free text.', risk: 71 },
       { tool: 'propose_restriction', title: 'Propose masking rule', actor: 'agent', input: 'rule=card→redact', output: 'Proposal P-0208 (not applied)', note: 'Agent cannot edit policies directly.', risk: 71 },
       { tool: 'policy_validate', title: 'Policy-engine validation', actor: 'policy-engine', input: 'proposal=P-0208', output: 'APPROVED · POL-PII-011', note: 'Stricter than current rule.', risk: 71 },
       { tool: 'write_audit_log', title: 'Record event', actor: 'system', input: 'rule applied, 3 rows affected', output: 'Audit AUD-0904 written', note: 'Source rows unchanged; display masked.', risk: 30 },

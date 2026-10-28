@@ -2,6 +2,7 @@ import { render } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import App from '../App'
 import { AuthProvider } from '../services/auth'
+import { installFakeApi, type FakeAccount } from './fakeApi'
 import type { RoleId } from '../data/roles'
 
 /** Exposes the current router path to assertions. */
@@ -11,12 +12,16 @@ function PathProbe() {
 }
 
 /**
- * Renders the real <App/> (routes + guards + Shell) at `path`.
- * `as` pre-seeds the session exactly as the app stores it (sessionStorage key 'nishjay.session').
+ * Renders the real <App/> (routes + guards + Shell) at `path` against the fake auth API.
+ * `as` makes the fake SERVER hold a session for that role (the browser stores nothing).
  */
-export function renderApp(path: string, as?: RoleId | string) {
-  if (as) sessionStorage.setItem('nishjay.session', as)
-  return render(
+export function renderApp(
+  path: string,
+  as?: RoleId | string,
+  opts: { accounts?: FakeAccount[]; down?: boolean; sessionError?: string } = {},
+) {
+  const fake = installFakeApi({ signedInAs: as, ...opts })
+  const view = render(
     <MemoryRouter initialEntries={[path]}>
       <AuthProvider>
         <App />
@@ -24,4 +29,5 @@ export function renderApp(path: string, as?: RoleId | string) {
       </AuthProvider>
     </MemoryRouter>,
   )
+  return { ...view, fake }
 }

@@ -1,22 +1,27 @@
-# NISHJAY — Frontend starter
+# NISHJAY — Frontend
 
 React + TypeScript + Vite. Plain CSS design tokens (ivory / forest / copper palette), React Router, Recharts, Framer Motion, Lucide.
-**Demo only:** synthetic data, mock auth, simulated agent. No real database, cryptography or LLM is connected.
 
-## Run
+**Status (Task 01C):** sign-in is real. It goes through the FastAPI backend (`backend/`), which uses Argon2id
+passwords, HttpOnly session cookies, CSRF protection, rate limiting and server-side permissions. Dashboard data,
+masking, the agent and the assistant are still **synthetic or simulated in the browser**. See `PROJECT_STATUS.md`.
+
+## Run (development)
+
+Start the backend first (see `backend/README.md`), create an account with `python -m app.cli create-admin`, then:
 
 ```bash
-npm install
-npm run dev
+npm ci
+npm run dev        # http://localhost:5173 — /api is proxied to http://127.0.0.1:8000
 ```
 
-Demo logins are listed on the login page (Admin: `admin@nishjay.demo` / `Admin@2026`; roles: `<role>@nishjay.demo` / `Demo@2026`).
+There are **no built-in passwords**. Accounts are created by an administrator with the backend CLI.
 
 ## What exists in this starter
 
 | Route | Page |
 |---|---|
-| `/login` | Admin + role-based login (6 roles), demo credentials panel |
+| `/login` | Admin + role-based login (5 approved roles), real API sign-in, session-expiry notices |
 | `/overview` | Admin overview: metrics, activity chart, masking coverage, incidents, two-key approvals |
 | `/agents` | Agent Activity Center: 5 runnable scenarios, Run/Pause/Resume/Reset, timeline, risk gauge, tools, approvals |
 | `/workspace` | Role workspace: that role's masking policy + masked sample table |
@@ -32,16 +37,15 @@ Shell (sidebar, search, notifications) and the AI assistant button/panel are on 
 | NL query, inference firewall, condition checker | `src/pages/analyst/` | Analyst |
 | Cases, transaction charts, timelines | `src/pages/fraud/` | Fraud |
 | Applications, repayment, decisions | `src/pages/loan/` | Loan |
-| KYC queue, cases, reports | `src/pages/compliance/` | Compliance |
-| Connections, schema metadata, health | `src/pages/dba/` | DBA |
 | LLM privacy proxy, FPE interface | `src/pages/safe-ai/` | Shared |
 
 Add each page's nav entry in `src/data/roles.ts` and a route in `src/App.tsx`.
 
-## Service layer (swap for FastAPI later)
+## Service layer
 
-- `src/services/masking.ts` — central role × field policy; source records are never mutated.
-- `src/services/auth.tsx` — demo auth (`authenticate` → replace with API call).
+- `src/services/api.ts` — API client: credentialed requests, in-memory CSRF token, normalised `ApiError`.
+- `src/services/auth.tsx` — session state from `GET /api/v1/auth/session`; sign-in/out via the backend. Route guards are UX only.
+- `src/services/masking.ts` — role × field display policy on synthetic data (browser-side; **not** server-side masking).
 - `src/services/assistant.ts` — mock assistant (`reply` → replace with LLM endpoint).
 - `src/data/*.ts` — synthetic data and agent scenarios.
 

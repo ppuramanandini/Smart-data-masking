@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
-import { afterEach } from 'vitest'
+import { afterEach, vi } from 'vitest'
 import { cleanup } from '@testing-library/react'
+import { setCsrfToken } from '../services/api'
 
 // jsdom lacks matchMedia. Report "prefers-reduced-motion: reduce" so the app's own
 // reduced-motion paths run: count-ups and scrambles settle instantly and the
@@ -37,4 +38,7 @@ window.scrollTo = (() => {}) as typeof window.scrollTo
 afterEach(() => {
   cleanup()
   sessionStorage.clear()
+  localStorage.clear()
+  setCsrfToken(null) // the API client keeps the CSRF token in module memory
+  vi.unstubAllGlobals() // removes the fake fetch installed by installFakeApi
 })

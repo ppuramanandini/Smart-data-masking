@@ -5,6 +5,8 @@ same rows. Rows reference each other by business keys (customer_ref, staff email
 resolves those to database ids.
 
 Safety choices for identifiers that look real:
+- Staff users exist only for the five approved roles and have NO password (they cannot sign in until
+  an administrator sets one with ``python -m app.cli set-password``).
 - Emails use the reserved ``example.test`` domain (customers) and ``nishjay.demo`` (staff, matching the frontend).
 - Card numbers use the ``400000`` test prefix and pass Luhn (so a future PII scanner can detect them).
 - Aadhaar-format numbers deliberately FAIL the Verhoeff checksum, so they cannot be valid Aadhaar numbers.
@@ -55,15 +57,8 @@ FRONTEND_CUSTOMERS: list[Row] = [
     {"customer_ref": "CUS-1007-T", "full_name": "Imran Sheikh", "phone": "+91 96543 21098", "email": "imran.sheikh@example.test", "account_number": "7234567896", "card_number": "4111000011112222", "balance": Decimal("305600.00"), "segment": "sme", "risk_level": "high"},
 ]
 
-ROLE_ROWS: list[Row] = [
-    {"code": RoleCode.ADMIN.value, "name": "Administrator", "description": "Privacy controls, policies, scanner, audit and approvals."},
-    {"code": RoleCode.SUPPORT.value, "name": "Customer Support Agent", "description": "CRM, tickets, masked profiles, free-text PII masking."},
-    {"code": RoleCode.ANALYST.value, "name": "Data Analyst", "description": "Natural-language queries on masked data, inference firewall."},
-    {"code": RoleCode.FRAUD.value, "name": "Fraud Investigator", "description": "Cases, suspicious transactions, timelines, linked customers."},
-    {"code": RoleCode.LOAN.value, "name": "Loan / Credit Officer", "description": "Applications, repayment history, masked identifiers."},
-    {"code": RoleCode.COMPLIANCE.value, "name": "Compliance Officer", "description": "KYC queues, policy violations, audit trails, reports."},
-    {"code": RoleCode.DBA.value, "name": "Database Administrator", "description": "MySQL health, schema metadata, diagnostics."},
-]
+# Roles are reference data created by Alembic migration 0002 (the five approved roles).
+# The seed never inserts or changes roles.
 
 STAFF: list[tuple[str, str, str]] = [  # (email, full_name, role)
     ("admin@nishjay.demo", "Asha Verma", "admin"),
@@ -75,9 +70,6 @@ STAFF: list[tuple[str, str, str]] = [  # (email, full_name, role)
     ("fraud2@nishjay.demo", "Leela Thomas", "fraud"),
     ("loan@nishjay.demo", "Vikram Singh", "loan"),
     ("loan2@nishjay.demo", "Ritu Agarwal", "loan"),
-    ("compliance@nishjay.demo", "Gopal Krishnan", "compliance"),
-    ("compliance2@nishjay.demo", "Anjali Bose", "compliance"),
-    ("dba@nishjay.demo", "Rahul Mehta", "dba"),
 ]
 
 FIRST = ["Aarav", "Aditi", "Akash", "Ananya", "Anil", "Bhavna", "Chetan", "Deepa", "Dev", "Esha", "Gaurav", "Harini", "Ishaan", "Jaya", "Karan", "Lakshmi", "Manoj", "Nandini", "Nikhil", "Pooja", "Rahul", "Rekha", "Rohan", "Sakshi", "Sameer", "Shreya", "Suresh", "Tanvi", "Uday", "Varun", "Yamini", "Zoya", "Faisal", "Gurpreet", "Joseph", "Mary", "Tenzin", "Ayesha"]
@@ -123,7 +115,6 @@ def _luhn_complete(body: str) -> str:
 
 @dataclass
 class Dataset:
-    roles: list[Row] = field(default_factory=list)
     users: list[Row] = field(default_factory=list)
     customers: list[Row] = field(default_factory=list)
     transactions: list[Row] = field(default_factory=list)
@@ -145,7 +136,6 @@ def generate(n_customers: int = DEFAULT_CUSTOMERS, seed: int = 2026) -> Dataset:
         raise ValueError(f"n_customers must be between {MIN_CUSTOMERS} and {MAX_CUSTOMERS}")
     rng = random.Random(seed)
     ds = Dataset()
-    ds.roles = [dict(r) for r in ROLE_ROWS]
     ds.users = [
         {"email": e, "full_name": n, "role_code": r, "password_hash": None, "is_active": True} for e, n, r in STAFF
     ]
@@ -267,7 +257,7 @@ def generate(n_customers: int = DEFAULT_CUSTOMERS, seed: int = 2026) -> Dataset:
                     "status": ks.value,
                     "submitted_at": submitted,
                     "verified_at": submitted + timedelta(days=rng.randint(0, 7)) if ks is KycStatus.VERIFIED else None,
-                    "verified_by_email": rng.choice(by_role[RoleCode.COMPLIANCE]) if ks is not KycStatus.PENDING else None,
+                    "verified_by_email": rng.choice(by_role[RoleCode.ADMIN]) if ks is not KycStatus.PENDING else None,
                     "rejection_reason": "Image unreadable" if ks is KycStatus.REJECTED else None,
                 }
             )

@@ -10,7 +10,8 @@ from sqlalchemy.exc import DBAPIError, IntegrityError, StatementError
 from app.models import Customer, Role, Transaction
 from tests.conftest import alembic_config
 
-EXPECTED = {"roles", "users", "customers", "transactions", "support_tickets", "loans", "kyc_documents", "crm_notes"}
+EXPECTED = {"roles", "users", "customers", "transactions", "support_tickets", "loans", "kyc_documents", "crm_notes",
+            "auth_sessions", "login_attempts", "audit_events"}  # fmt: skip
 
 CUSTOMER = {
     "customer_ref": "CUS-T1", "full_name": "Test Person", "phone": "+91 90000 00000", "email": "t@example.test",
@@ -41,8 +42,8 @@ def test_migration_creates_all_tables_innodb_utf8mb4(mysql_engine):
             text("SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=:db"), {"db": db}
         ).scalar_one()
     assert all(r.ENGINE == "InnoDB" and r.TABLE_COLLATION == "utf8mb4_0900_ai_ci" for r in rows)
-    assert version == "0001"
-    assert checks == 18 and fks == 10
+    assert version == "0002"
+    assert checks == 21 and fks == 13  # 0001: 18 / 10; 0002 adds 3 / 3
 
 
 def test_models_match_migrated_schema(mysql_url, mysql_engine):
@@ -96,12 +97,12 @@ def test_amount_must_be_positive_and_fk_enforced(mysql_engine):
 
 def test_downgrade_refuses_when_data_present(mysql_url, mysql_engine):
     with mysql_engine.begin() as c:
-        c.execute(insert(Role.__table__).values(code="admin", name="Administrator"))
+        c.execute(insert(Customer.__table__).values(**CUSTOMER))  # roles are reference data now; use a customer
     with pytest.raises(RuntimeError, match="Refusing to downgrade"):
         command.downgrade(alembic_config(mysql_url), "base")
-    assert "roles" in inspect(mysql_engine).get_table_names()  # nothing dropped
+    assert "customers" in inspect(mysql_engine).get_table_names()  # nothing dropped by 0001
     with mysql_engine.begin() as c:
-        c.execute(text("DELETE FROM roles"))
+        c.execute(text("DELETE FROM customers"))
 
 
 def test_round_trip_downgrade_and_upgrade(mysql_url, mysql_engine):

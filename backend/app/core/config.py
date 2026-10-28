@@ -60,6 +60,25 @@ class Settings(BaseSettings):
     db_pool_recycle_seconds: int = Field(default=1800, ge=60, le=28800)
     db_connect_timeout_seconds: int = Field(default=5, ge=1, le=60)
 
+    # --- Authentication & sessions (Task 01C) ---
+    # Opaque session token in an HttpOnly cookie. When the cookie is Secure the name gets the
+    # "__Host-" prefix (browser-enforced: Secure, Path=/, no Domain).
+    session_cookie_name: str = Field(default="nishjay_session", pattern=r"^[A-Za-z0-9_-]{1,40}$")
+    # None = automatic: Secure in production, not Secure in development/test (local http://).
+    session_cookie_secure: bool | None = None
+    session_idle_timeout_minutes: int = Field(default=30, ge=1, le=24 * 60)
+    session_absolute_timeout_hours: int = Field(default=8, ge=1, le=7 * 24)
+
+    login_max_failures_per_account: int = Field(default=5, ge=1, le=100)
+    login_max_failures_per_ip: int = Field(default=20, ge=1, le=10_000)
+    login_failure_window_minutes: int = Field(default=15, ge=1, le=24 * 60)
+
+    password_min_length: int = Field(default=12, ge=8, le=128)
+    # Argon2id cost (argon2-cffi RFC 9106 "low memory" profile by default: t=3, m=64 MiB, p=4).
+    argon2_time_cost: int = Field(default=3, ge=1, le=10)
+    argon2_memory_kib: int = Field(default=65536, ge=1024, le=1_048_576)
+    argon2_parallelism: int = Field(default=4, ge=1, le=16)
+
     @field_validator("database_url", "test_database_url", mode="before")
     @classmethod
     def _blank_is_none(cls, v: object) -> object:
@@ -107,7 +126,25 @@ class Settings(BaseSettings):
                     raise ValueError("TEST_DATABASE_URL must point to a different database than DATABASE_URL")
         if self.app_env == "production" and self.database_url is None:
             raise ValueError("DATABASE_URL is required when APP_ENV=production")
+        if self.app_env == "production" and self.session_cookie_secure is False:
+            raise ValueError("SESSION_COOKIE_SECURE cannot be false when APP_ENV=production")
+        if self.session_idle_timeout_minutes > self.session_absolute_timeout_hours * 60:
+            raise ValueError("SESSION_IDLE_TIMEOUT_MINUTES cannot exceed SESSION_ABSOLUTE_TIMEOUT_HOURS")
+        # OWASP minimum for Argon2id is m=19 MiB, t=2. Cheaper settings are allowed only for automated tests.
+        if self.app_env != "test" and (self.argon2_memory_kib < 19_456 or self.argon2_time_cost < 2):
+            raise ValueError("Argon2 cost below the OWASP minimum (19456 KiB, t=2) is only allowed when APP_ENV=test")
         return self
+
+    # --- session cookie helpers ---
+    @property
+    def cookie_secure(self) -> bool:
+        if self.session_cookie_secure is not None:
+            return self.session_cookie_secure
+        return self.app_env == "production"
+
+    @property
+    def cookie_name(self) -> str:
+        return f"__Host-{self.session_cookie_name}" if self.cookie_secure else self.session_cookie_name
 
     # --- helpers that never expose the password ---
     @property

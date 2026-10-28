@@ -11,7 +11,7 @@ from app.api.deps import get_db
 from app.core.config import Settings
 from app.db.session import Database
 from app.main import create_app
-from app.models import Role
+from app.models import Customer
 
 
 def _settings(url: str) -> Settings:
@@ -54,12 +54,13 @@ def test_session_scope_rolls_back_on_error(mysql_url, mysql_engine):
     db = Database(_settings(mysql_url))
     gen = db.session_scope()
     s = next(gen)
-    s.add(Role(code="dba", name="Database Administrator"))
+    s.add(Customer(customer_ref="CUS-RB1", full_name="Rollback Test", phone="+91 0", email="rb@example.test",
+                   account_number="1", balance=1, segment="retail", risk_level="low"))  # fmt: skip
     s.flush()  # row is written inside the open transaction
     with pytest.raises(RuntimeError):
         gen.throw(RuntimeError("simulated failure"))
     with mysql_engine.connect() as c:
-        assert c.execute(select(Role).where(Role.code == "dba")).first() is None
+        assert c.execute(select(Customer.id).where(Customer.customer_ref == "CUS-RB1")).first() is None
     db.dispose()
 
 

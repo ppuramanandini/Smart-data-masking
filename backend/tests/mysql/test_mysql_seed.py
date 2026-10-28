@@ -19,7 +19,7 @@ def clean_schema(mysql_url, mysql_engine):
 
 
 def _counts(engine) -> dict[str, int]:
-    tables = ["roles", "users", "customers", "transactions", "support_tickets", "loans", "kyc_documents", "crm_notes"]
+    tables = ["users", "customers", "transactions", "support_tickets", "loans", "kyc_documents", "crm_notes"]
     with engine.connect() as c:
         return {t: c.execute(text(f"SELECT COUNT(*) FROM `{t}`")).scalar_one() for t in tables}
 

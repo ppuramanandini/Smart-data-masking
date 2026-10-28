@@ -1,7 +1,8 @@
 """Roles and staff users.
 
-Authentication is NOT implemented. ``users.password_hash`` exists for a later task and is NULL for
-every seeded user, which means no seeded user can log in.
+``users.password_hash`` holds an Argon2id hash (``$argon2id$...``) or NULL. NULL means the account
+cannot sign in until an administrator sets a password with the CLI (``python -m app.cli set-password``).
+Plaintext passwords are never stored. Seeded users have no password.
 """
 
 from __future__ import annotations
@@ -20,7 +21,8 @@ class Role(Base):
     __table_args__ = (MYSQL_TABLE_ARGS,)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    code: Mapped[RoleCode] = mapped_column(str_enum(RoleCode, "code"), unique=True, nullable=False)
+    # length=10 keeps the VARCHAR(10) column from migration 0001 unchanged after 'compliance' was retired.
+    code: Mapped[RoleCode] = mapped_column(str_enum(RoleCode, "code", length=10), unique=True, nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str | None] = mapped_column(String(255))
 
@@ -38,7 +40,7 @@ class User(TimestampMixin, Base):
         ForeignKey("roles.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     password_hash: Mapped[str | None] = mapped_column(
-        String(255), comment="NULL = cannot log in. Authentication is not implemented yet."
+        String(255), comment="Argon2id hash. NULL = cannot sign in. Never plaintext."
     )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=true())
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, comment="UTC")

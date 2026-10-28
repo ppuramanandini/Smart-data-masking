@@ -21,12 +21,16 @@ from alembic.config import Config
 from pydantic import ValidationError
 from sqlalchemy import Engine, inspect
 
+from datetime import datetime, timedelta
+
+from app.core.clock import Clock
 from app.core.config import BACKEND_DIR, Settings
 from app.db.session import build_engine
 
 KNOWN_TABLES = {
     "alembic_version", "roles", "users", "customers", "transactions",
     "support_tickets", "loans", "kyc_documents", "crm_notes",
+    "auth_sessions", "login_attempts", "audit_events",  # Task 01C (migration 0002)
 }  # fmt: skip
 
 _mysql_skipped: list[str] = []
@@ -148,3 +152,31 @@ def mysql_engine(mysql_url: str) -> Iterator[Engine]:
         command.downgrade(alembic_config(mysql_url, allow_data_loss=True), "base")
     finally:
         engine.dispose()
+
+
+# ---------------------------------------------------------------------------- auth helpers
+
+
+class FakeClock(Clock):
+    """Deterministic, manually advanced clock (naive UTC)."""
+
+    def __init__(self, start: datetime = datetime(2026, 10, 29, 9, 0, 0)) -> None:
+        self.t = start
+
+    def now(self) -> datetime:
+        return self.t
+
+    def advance(self, **kwargs: float) -> None:
+        self.t = self.t + timedelta(**kwargs)
+
+
+# Argon2 at its cheapest so the suite stays fast. Allowed only because app_env="test".
+FAST_ARGON2 = {"argon2_time_cost": 1, "argon2_memory_kib": 1024, "argon2_parallelism": 1}
+
+
+def test_settings(**overrides) -> Settings:
+    base = {"app_env": "test", "database_url": None, "test_database_url": None, **FAST_ARGON2}
+    return Settings(_env_file=None, **(base | overrides))
+
+
+test_settings.__test__ = False  # not a test function

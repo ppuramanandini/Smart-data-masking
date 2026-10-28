@@ -15,7 +15,7 @@ const NAV_ICONS: Record<string, LucideIcon> = {
 }
 
 export default function Shell() {
-  const { role, logout } = useAuth()
+  const { role, user, logout } = useAuth()
   const nav = useNavigate()
   const loc = useLocation()
   const [q, setQ] = useState('')
@@ -51,7 +51,7 @@ export default function Shell() {
     [role],
   )
 
-  if (!role) return null
+  if (!role || !user) return null
 
   const term = q.trim().toLowerCase()
   const pageHits = term ? role.nav.filter((n) => n.label.toLowerCase().includes(term)) : []
@@ -65,7 +65,7 @@ export default function Shell() {
     nav(to)
   }
 
-  const initials = role.label
+  const initials = (user.fullName || role.label)
     .split(' ')
     .map((w) => w[0])
     .join('')
@@ -104,14 +104,14 @@ export default function Shell() {
             <div className="user-chip">
               <span className="avatar">{initials}</span>
               <div>
-                <strong>{role.label}</strong>
-                <small className="mono">{role.email}</small>
+                <strong>{user.fullName}</strong>
+                <small className="mono">{user.email}</small>
               </div>
             </div>
             <button
               className="nav-link"
-              onClick={() => {
-                logout()
+              onClick={async () => {
+                await logout() // ends the server session (CSRF-protected), then clears local state
                 nav('/login')
               }}
             >

@@ -1,16 +1,18 @@
 # NISHJAY — Project Status
 
-_Last updated: 2026-10-28 · Task 01B (FastAPI + MySQL backend foundation)_
+_Last updated: 2026-10-29 · Task 01C (secure authentication & authorization foundation)_
 
 | Part | State |
 |---|---|
-| Frontend (React 18 + TS + Vite + React Router) | Demo UI. Auth, data, agent and assistant are **simulated in the browser**. Unchanged since the original ZIP. |
-| Backend (`backend/`, FastAPI + SQLAlchemy 2.1 + Alembic + PyMySQL) | **Foundation only**: config, MySQL connectivity, schema, migrations, seed command, health endpoints. |
-| Database | MySQL 8. Schema revision `0001` (8 tables). Synthetic data via a separate seed command. |
-| Frontend ↔ backend | **Not connected.** The frontend does not call the API yet. |
+| Authentication | **Real.** Argon2id passwords; opaque server-side sessions in HttpOnly, SameSite=Strict cookies; idle (30 min) and absolute (8 h) expiry; logout invalidates server-side; failed-login rate limiting; generic errors. |
+| Authorization | **Server-enforced** for every protected API endpoint, from the role stored for the session's user. Five approved roles: admin, support, analyst, fraud, loan. |
+| CSRF | Per-session token in the `X-CSRF-Token` header on state-changing requests, plus Origin checks. |
+| Audit | `audit_events` table: logins, failures, rate limiting, logout, expiry, invalid sessions, revocations, denials, CSRF/Origin rejections, CLI account changes. **Append-only in application code only (not tamper-proof).** |
+| Frontend | Same design. Login, session restore, logout and expiry go through the API. No passwords or session data in browser storage. Route guards are UX only. |
+| Dashboards / data | **Unchanged and still synthetic.** Admin Overview, Agent Activity Center and Workspace render bundled mock data. **No server-side masking, no privacy orchestrator, no dashboard APIs.** |
 
-> **Nothing here is production security.** Having a backend scaffold does not make authentication,
-> authorization or masking secure. None of the three is implemented on the server yet (see §6).
+> Authentication decides *who* the caller is and *which endpoints* they may call. It does **not** mask data.
+> The masking shown in the UI is still a browser-side display of synthetic records (see S-4).
 
 ---
 
@@ -18,218 +20,225 @@ _Last updated: 2026-10-28 · Task 01B (FastAPI + MySQL backend foundation)_
 
 | Check | Where | Result |
 |---|---|---|
-| Frontend `npm ci` / `npm test` / `npm run typecheck` / `npm run build` | **Your Windows 11** (Node 22.6.0, npm 10.8.2), reported by you after Task 01A | Pass · 55/55 |
-| Same four frontend checks, re-run after Task 01B | Linux x64, Node 22.6.0, npm 10.8.2 | Pass · 55/55 · bundle hashes unchanged (`index-C2eBf2ew.js`, `index-BA5HJO38.css`) |
-| Backend `pip install -r requirements.txt` + `pip check` | Linux, **Python 3.12.5**, fresh venv | Pass |
-| Windows wheel availability for every pinned package (cp312 / win_amd64) | `pip download --platform win_amd64` | All 33 available as wheels; no compiler needed |
-| Backend `pytest --require-mysql` | Linux, Python 3.12.5, **MySQL 8.0.46** (Ubuntu build) | **91 passed** (70 unit + 21 MySQL integration), with config from `backend/.env` **and** separately from environment variables only |
-| Backend `pytest -m "not mysql"` with a hostile shell (`DATABASE_URL=postgresql://…`, `APP_ENV=production`, `CORS_ORIGINS=*`) | same | 70 passed. Unit tests ignore the shell environment |
-| Backend `pytest` with no MySQL configured | same | 70 passed, 21 MySQL tests **skipped with banner "MySQL INTEGRATION TESTS NOT RUN"** |
-| Archive check: extract the ZIP into an empty folder, fresh venv (stock pip 24.2), install, test | same | See the Task 01B report. This step found and fixed a test-isolation bug (config from env vars) |
-| `alembic upgrade head` → `check` → `downgrade base` → `upgrade head` | MySQL 8.0.46 dev database | Pass; `check` reports no drift |
-| `python -m app.seed` on the dev database | MySQL 8.0.46 | 2,266 rows written; second run refused (exit 3) |
-| Live server via the documented `uvicorn` command + `curl` | Linux | `/health` 200, `/health/db` 200, CORS allowed for `http://localhost:5173`, rejected (400) for others; no credentials in the log |
-| **Backend on Windows 11 / MySQL 8.0.40** | — | **NOT yet verified.** MySQL 8.0.40 itself could not be downloaded here (the official MySQL download site was blocked), so 8.0.46 from the same 8.0 series was used. Follow `backend/README.md` and record the result here. |
+| Task 01B baseline (backend 91/91, frontend 55/55, type-check, build) | **Your Windows 11**, MySQL 8.0.40 (reported by you) | Pass |
+| Backend `pytest --require-mysql` | Linux, Python 3.12.5, MySQL 8.0.46 (Ubuntu) | **206 passed** (120 unit + 86 MySQL) |
+| Backend unit only / no MySQL configured | same | 120 passed / 120 passed + 86 skipped with the "NOT RUN" banner |
+| All 91 Task 01B backend test IDs still present | collected IDs compared against the 01B commit | 91/91 present (some expectations updated where the schema intentionally changed; see §8) |
+| Frontend `npm test` (3 runs) | Linux, Node 22.6.0, npm 10.8.2 | **71 passed** every run |
+| Frontend `npm run typecheck`, `npm run build` | same | Pass. The production bundle contains no demo passwords and no development accounts panel |
+| Migration 0002 on a copy of a 01B-style dev database (7 roles, 12 seeded users) | MySQL 8.0.46 | Pass after a fix (see §6). Roles → 5, 3 password-less placeholder users removed, 150 customers / 1,487 transactions / 273 KYC rows unchanged; `alembic check`: no drift |
+| **End-to-end in a real browser** (Chromium → Vite dev server + proxy → FastAPI → MySQL) | Linux | All 15 checks passed (§7) |
+| Clean extract of `nishjay-task01C-auth-foundation.zip` → fresh venv/npm ci → tests | Linux | See the Task 01C report |
+| **Task 01C on Windows 11 / MySQL 8.0.40** | — | **NOT yet verified.** Follow `backend/README.md` and record the results here |
 
 ---
 
-## 2. How to run
+## 2. Run it
 
-### Frontend (project root)
-Node **22.6.0+**, npm **10.8.2+** (`package.json → engines`, `.nvmrc`).
-
-```powershell
-npm ci; npm test; npm run typecheck; npm run build
-npm run dev          # http://localhost:5173
-```
-
-### Backend (Windows PowerShell, from `backend/`)
-Full step-by-step instructions, including the one-time MySQL user and database setup and troubleshooting, are in
-**`backend/README.md`**. Short version:
+Full Windows PowerShell/CMD steps: **`backend/README.md`**. The short version:
 
 ```powershell
-cd backend
-python -m venv .venv
-.venv\Scripts\Activate.ps1          # if blocked: Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+# backend (from backend/, venv active)
 python -m pip install -r requirements.txt
-Copy-Item .env.example .env; notepad .env       # replace CHANGE_ME (2×)
+mysqldump ... --result-file=nishjay_dev_backup.sql nishjay_dev    # back up first (see README)
 python -m alembic upgrade head
-python -m app.seed
+python -m app.cli create-admin --email you@yourbank.example --name "Your Name"   # hidden password prompt
 python -m pytest --require-mysql
 python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 --reload
+
+# frontend (project root, second terminal)
+npm ci; npm test; npm run typecheck; npm run build
+npm run dev        # http://localhost:5173, /api proxied to 127.0.0.1:8000
 ```
 
+There are **no default credentials**. Seeded staff accounts have no password until an administrator runs
+`python -m app.cli set-password --email ...`.
+
 ---
 
-## 3. Backend files created (Task 01B)
+## 3. What Task 01C changed
 
+### Backend (new)
 | Path | Purpose |
 |---|---|
-| `backend/app/main.py` | `create_app()` factory (no import-time side effects); narrow CORS; docs disabled in production |
-| `backend/app/core/config.py` | `Settings` from env / `backend/.env`; validates MySQL URL, `_test` suffix, CORS origins; secrets as `SecretStr`; errors never echo input |
-| `backend/app/db/base.py` | Declarative base, constraint naming convention, InnoDB/utf8mb4 table args, PII classification helper, VARCHAR+CHECK enum helper, timestamp mixin |
-| `backend/app/db/session.py` | Lazy engine (`pool_pre_ping`, `hide_parameters`, UTC session time zone), `session_scope` (rollback + close), connectivity check that returns an error *class* only |
-| `backend/app/api/deps.py`, `api/routes/health.py`, `schemas/health.py` | Dependencies (`get_db`), health routes, response models |
-| `backend/app/models/{enums,identity,banking}.py` | 8 ORM models (see §5) |
-| `backend/app/seed/{synthetic,loader,__main__}.py` | Deterministic synthetic generator, insert-only loader, CLI |
-| `backend/alembic.ini`, `alembic/env.py`, `alembic/script.py.mako` | Alembic config. URL comes from settings, never from the ini file; offline `--sql` mode needs no DB |
-| `backend/alembic/versions/20261028_0001_initial_schema.py` | Initial migration (autogenerated, then hand-reviewed) |
-| `backend/tests/…` (8 test modules) | Unit tests + `tests/mysql/` integration tests |
-| `backend/requirements.in`, `requirements.txt` | Direct pins and the full pinned set |
-| `backend/.env.example`, `backend/pytest.ini`, `backend/README.md` | Placeholder config, test config, Windows instructions |
-| `.gitignore` (root) | Extended with Python/tooling caches |
+| `app/auth/passwords.py` | Argon2id via argon2-cffi (RFC 9106 low-memory profile: m=64 MiB, t=3, p=4), rehash on login when cost changes, timing equalisation for unknown accounts, password policy (≥12 chars, ≤256, not the email, not repetitive) |
+| `app/auth/permissions.py` | `Permission` enum + role→permission matrix for the five approved roles; unknown/retired roles get nothing |
+| `app/auth/service.py` | Login, rate limiting, session creation/rotation/validation/expiry/revocation |
+| `app/auth/dependencies.py` | `current_session`, `require_permission(...)`, `require_csrf`, Origin check |
+| `app/auth/audit.py`, `app/auth/tokens.py` | Audit writer (separate transaction per event); token generation/hashing |
+| `app/api/routes/auth.py`, `admin.py` | `/api/v1/auth/{login,session,logout}`, `/api/v1/admin/{audit-events,users/{id}/revoke-sessions}` |
+| `app/cli.py` | `create-admin`, `create-user`, `set-password` (hidden prompt or `--password-stdin`; never prints passwords) |
+| `app/core/{clock,errors,middleware}.py` | Injectable clock, `{detail, code}` errors (DB down → 503), `X-Request-ID`, `nosniff`, `no-referrer`, `no-store` |
+| `app/models/security.py` | `AuthSession`, `LoginAttempt`, `AuditEvent` (+ ORM guard against UPDATE/DELETE of audit rows) |
+| `alembic/versions/20261029_0002_auth_and_audit.py` | New tables; retire `compliance`/`dba` roles safely; provision the 5 roles |
+| tests: `test_auth_units.py`, `mysql/test_mysql_auth.py`, `mysql/test_mysql_cli.py`, `mysql/test_mysql_migration_0002.py` | 115 new tests |
 
-No frontend file was modified.
+### Backend (modified)
+`core/config.py` (auth settings + production rules), `models/enums.py` (5 roles; audit/session enums),
+`models/identity.py` (password comment), `db/base.py` (`str_enum(length=)`), `main.py` (wiring),
+`seed/synthetic.py` and `seed/loader.py` (staff for 5 roles only; roles come from the migration; existing users reused, never modified),
+`alembic/versions/..._0001_...py` (downgrade guard no longer treats `roles` as user data; downgrade only),
+`requirements.in/.txt` (+ `argon2-cffi==25.1.0`, `argon2-cffi-bindings==26.1.0`; every other pin unchanged), `.env.example`, `README.md`.
 
----
-
-## 4. Pinned dependencies
-
-Python **3.12** (verified with 3.12.5). The rule: the newest release that was **at least 2 weeks old** on 2026-10-28.
-Generated with `uv pip compile requirements.in --universal --python-version 3.12 --exclude-newer 2026-10-14`.
-
-| Direct | Version | | Direct | Version |
-|---|---|---|---|---|
-| fastapi | 0.143.0 | | SQLAlchemy | 2.1.4 |
-| uvicorn | 0.54.0 | | alembic | 1.20.0 |
-| pydantic | 2.14.1 | | PyMySQL | 1.2.3 |
-| pydantic-settings | 2.15.0 | | cryptography | 50.0.2 (needed for MySQL 8 `caching_sha2_password`) |
-| python-dotenv | 1.2.4 | | pytest | 9.1.1 |
-| httpx | 0.28.1 (TestClient) | | | |
-
-`requirements.txt` also pins all 22 indirect dependencies (33 packages in total) (starlette 1.8.0, pydantic-core 2.50.1, …;
-`colorama` is Windows-only).
-
----
-
-## 5. Database and migrations
-
-**Engine and settings:** InnoDB, `utf8mb4` / `utf8mb4_0900_ai_ci`, timestamps stored in UTC (each connection sets `time_zone='+00:00'`).
-
-| Table | Key points |
+### Frontend
+| Path | Change |
 |---|---|
-| `roles` | 7 codes matching frontend role ids (admin, support, analyst, fraud, loan, compliance, dba) |
-| `users` | staff; `email` unique; FK → roles; `password_hash` **NULL for every user (nobody can log in)** |
-| `customers` | `customer_ref` unique; name/phone/email/account/card/balance tagged as PII; email and account deliberately **not** unique (duplicate test record `CUS-1007-T`) |
-| `transactions` | amount `> 0` CHECK; channel/type/status enums; index (customer_id, occurred_at) |
-| `support_tickets` | status/priority enums; optional assigned support user |
-| `loans` | CHECKs on principal, interest 0–60 %, term 1–480 months, credit score 300–900 |
-| `kyc_documents` | Aadhaar/PAN/passport/voter ID/driving licence types; document number tagged High PII |
-| `crm_notes` | free text that may contain unstructured PII (classified High) |
+| `src/services/api.ts` (new) | Credentialed fetch client, CSRF token in memory only, `ApiError {status, code, message, retryAfter}`, session-ended notifications |
+| `src/services/auth.tsx` | Rewritten: session from `GET /auth/session`, `signIn`/`activate`/`logout` via the API, expiry timer, activity-based keep-alive, notices. **Removed:** `authenticate()` and the sessionStorage "session" |
+| `src/data/roles.ts` | Five roles; **passwords removed**; nav items carry the server permission they need |
+| `src/App.tsx` | Guards use server permissions; "Checking your session…" screen while loading |
+| `src/pages/Login.tsx` | Calls the API; clear messages (generic auth failure, rate limit with wait time, server unreachable, service error, role mismatch); session notices; "Fill demo login" removed; the accounts panel is **development-only and lists emails without passwords** |
+| `src/components/Shell.tsx` | Shows the server's user; logout ends the server session |
+| `vite.config.ts` | `/api` proxy to `http://127.0.0.1:8000` for `dev` and `preview` (override with `NISHJAY_API_URL`) |
+| `src/vite-env.d.ts` (new), `src/styles/global.css` (+2 small classes: `.boot`, `.notice`) | Types for `import.meta.env`; loading and notice styles using the existing tokens |
+| `src/services/masking.ts`, `pages/admin/Overview.tsx`, `pages/login/LoginHero.tsx`, `data/agent.ts` | Retired roles removed (the Overview chart shows 5 roles; the hero's "Viewing as" no longer has DBA; one agent mock string) |
+| tests: `api.test.ts` (new), `fakeApi.ts` (new), `auth.test.tsx`, `App.routing.test.tsx`, `Login.test.tsx`, `renderApp.tsx`, `setup.ts` | See §8 |
 
-- Customer foreign keys use `ON DELETE RESTRICT`, so customers with history cannot be deleted by accident. Staff foreign keys use `ON DELETE SET NULL`.
-- There are 18 CHECK constraints in total, each named `ck_<table>_<column>`. MySQL requires CHECK constraint names to be unique across the whole database. Autogenerate produced duplicate bare names (`status`), and I fixed those by hand. A test guards against this coming back.
-- Enums are stored as `VARCHAR` with a CHECK constraint, not native `ENUM`. They are validated both in Python (SQLAlchemy) and by MySQL (tested with raw SQL, error 3819).
-- PII columns are classified only (`Column.info['pii']` + `COMMENT 'PII:<level>'`). **They are stored in plain text, with no encryption or masking at the database layer.**
-
-**Migration status:** a single linear head, `0001`. It has been applied, checked for drift and round-tripped on MySQL 8.0.46. `downgrade` **refuses when any table holds data** unless `-x allow_data_loss=true` is passed. It drops tables without dropping their indexes first (MySQL error 1553 otherwise).
-
-**Deferred deliberately: policy, audit-log and two-key approval tables.** Their designs still depend on decisions not yet made: field-level policy versioning, append-only enforcement through DB privileges or triggers, and approval state rules (two distinct approvers, a timer that starts after the second approval). They will be added once those are agreed.
-
-**Seed data:** `python -m app.seed` is separate from migrations, deterministic, insert-only and uses a single transaction. The defaults give 7 roles, 12 users, 150 customers (the first 8 identical to the frontend mock), 1,487 transactions, 130 tickets, 62 loans, 273 KYC documents and 145 CRM notes. Safety features of the generated identifiers:
-- `example.test` email addresses.
-- Card numbers with the `400000` test prefix.
-- Aadhaar-format numbers that deliberately **fail** the Verhoeff checksum.
-- PAN-format values with an invalid 4th character, `Z`.
-- Phone numbers are random and not checked against real allocations, so never use them for contact.
+Visible UI differences (all intentional): 4 non-admin role cards instead of 6; no "Fill demo login" button;
+an accounts panel without passwords (development builds only); a session-check screen on load; session/server
+notices on the login page; the user's real name/email in the sidebar; admins are redirected from `/workspace`
+to `/overview` (resolves F-4).
 
 ---
 
-## 6. API endpoints
+## 4. Database and migrations
 
-| Method | Path | Behaviour |
+Head: **`0002`**. MySQL InnoDB, utf8mb4, UTC timestamps. 11 tables: `roles`, `users`, `customers`, `transactions`,
+`support_tickets`, `loans`, `kyc_documents`, `crm_notes`, `auth_sessions`, `login_attempts`, `audit_events`.
+21 CHECK constraints and 13 foreign keys.
+
+| Table (new in 0002) | Contents | Never contains |
 |---|---|---|
-| GET | `/health` | Liveness check, `200 {"status":"ok","service","version","environment"}`. Never touches the DB. |
-| GET | `/health/db` | Readiness check (`SELECT VERSION()`). `200 {"database":"ok", server_version, latency_ms}`, or `503` with `"unreachable"` / `"not_configured"` and the error **class name only**. Never returns the URL, user, host or driver message. The version and error type are hidden when `APP_ENV=production`. |
-| GET | `/docs`, `/openapi.json` | Development only (`404` in production) |
+| `auth_sessions` | user, SHA-256 of the session token, CSRF token, created / last seen / idle expiry / absolute expiry, revoked at + reason | the session token itself |
+| `login_attempts` | time, SHA-256 of the normalised email, client IP, success flag. Purged after 24 h | the typed email, any password |
+| `audit_events` | time, event type, outcome, actor user + role, target user, reason code, permission, request id, method, path (no query string) | passwords, tokens, cookies, request bodies, the typed email of unknown accounts |
 
-**CORS:**
-- Allowed origins: only those listed in `CORS_ORIGINS` (default `http://localhost:5173`, `http://127.0.0.1:5173`). Wildcards and malformed origins are rejected when settings load.
-- Credentials are allowed for those origins.
-- Allowed methods are GET/POST/PUT/PATCH/DELETE/OPTIONS, and headers are limited to `Authorization`, `Content-Type` and `X-Requested-With`.
+**Migration 0002 and the retired roles.** The upgrade first checks, without changing anything, that no user with
+the `compliance`/`dba` role has a password, and stops if one does. Otherwise it removes password-less placeholder
+users with those roles (their business rows keep their data; the staff references become NULL), deletes the two
+roles, narrows `ck_roles_code` to the five codes, and inserts any missing approved roles. Downgrade refuses
+if the new tables hold data unless `-x allow_data_loss=true` is given.
 
-There are **no business, dashboard or auth endpoints**.
+**MySQL DDL is not transactional.** Back up before migrating (command in `backend/README.md`).
 
 ---
 
-## 7. Tests
+## 5. API and permissions
 
-| Suite | Command | Result here |
+| Method | Path | Required |
 |---|---|---|
-| Frontend (Vitest + RTL) | `npm test` | 55/55 |
-| Backend unit (no DB) | `python -m pytest -m "not mysql"` | 70/70 |
-| Backend MySQL integration | `python -m pytest --require-mysql` | 21/21 (+70 unit = 91) |
+| GET | `/health`, `/health/db` | public |
+| POST | `/api/v1/auth/login` | public; trusted Origin; body `{email, password}` only |
+| GET | `/api/v1/auth/session` | `session:read` |
+| POST | `/api/v1/auth/logout` | session + CSRF (cookie simply cleared if no valid session) |
+| GET | `/api/v1/admin/audit-events` | `audit:read` (admin) |
+| POST | `/api/v1/admin/users/{id}/revoke-sessions` | `sessions:revoke` (admin) + CSRF |
 
-**Backend unit tests cover:**
-- Config validation: the MySQL-only driver, a database name is required, the `_test` suffix and separate test DB, production rules, CORS rules, and that secrets never appear in `repr`, JSON or error messages.
-- `/health` and `/health/db` (not configured, and unreachable without leaking anything).
-- CORS behaviour.
-- Lazy engine creation and engine options.
-- Session rollback and close.
-- Model metadata and MySQL DDL, including CHECK-name uniqueness.
-- Offline Alembic SQL for upgrade and downgrade.
-- Determinism and safety of the seed generator.
+Admin: `session:read`, `overview:view`, `agents:view`, `audit:read`, `sessions:revoke`.
+Support / Analyst / Fraud / Loan: `session:read`, `workspace:view`. These four are identical on the server
+today because no role-specific endpoints exist yet; module permissions arrive with those endpoints.
 
-**MySQL tests cover:**
-- Migrated tables, engine and collation, and the count of CHECKs and foreign keys.
-- `alembic check` reports no drift.
-- CHECKs enforced by MySQL itself; foreign keys and unique constraints enforced.
-- The downgrade guard.
-- A downgrade/upgrade round-trip.
-- `/health/db` against a real database, and with a wrong password.
-- The `get_db` dependency, rollback on error, and the UTC session time zone.
-- The seed: persists and reads back correctly; refuses unmigrated databases, a second run, and production; the CLI end-to-end; the password never appears in output.
-
-**Safety rules for the integration tests:**
-- They use only `TEST_DATABASE_URL`, whose name must end in `_test`.
-- They refuse a database containing tables this project didn't create.
-- They leave the test database empty when they finish.
+A unit test walks every registered route and fails if any non-public route lacks a session check and a
+permission check. A planted unprotected route is detected, which proves the test works.
 
 ---
 
-## 8. Known security problems
+## 6. Problems found and fixed during Task 01C
 
-| ID | Problem | Status after 01B |
+| Problem | Found by | Fix |
 |---|---|---|
-| S-1 | Demo passwords hard-coded in frontend bundle and login page | **Open** (frontend unchanged by design) |
-| S-2 | Session is an unsigned role id in `sessionStorage`; any role can be self-granted | **Open** |
-| S-3 | Authorization is client-side only | **Open.** The backend has no auth or authorization yet |
-| S-4 | Raw synthetic records ship in the frontend bundle; masking happens in the browser | **Open** |
-| S-5 | Frontend "hash"/"token" uses unsalted FNV-1a | **Open** |
-| S-6 | No session expiry, rate limiting or CSRF protection | **Open** |
-| S-7 | `npm audit`: 1 high + 3 moderate advisories (dev server, react-router); fixes need major upgrades | **Open** |
-| S-8 | No security headers or CSP | **Open** |
-| S-9 | **New:** PII columns in MySQL are plain text (no encryption at rest, no column-level protection) | Open. Synthetic data only |
-| S-10 | **New:** `nishjay_app` has `ALL PRIVILEGES` on the dev/test databases (needed for migrations) | Open. Split into separate migration and runtime accounts with least privilege later |
-| S-11 | **New:** API has no authentication; `/health/db` is public | Acceptable for local dev only; bind to `127.0.0.1` as documented |
-| S-12 | **New:** the dev MySQL connection is not TLS | Local-only. Require TLS for any non-local database |
-
-No real credentials exist in the repository or archive. `backend/.env` is git-ignored and excluded.
+| Migration 0002 draft: Alembic's naming convention renamed `ck_roles_code` to `ck_roles_ck_roles_code` → `ALTER` failed **after** the role clean-up had already been committed (MySQL DDL is not transactional) | Applying it to a copy of the dev DB (restored from backup) | `op.f()` names; all refusal checks run read-only first; README now says to back up before migrating |
+| Autogenerated duplicate CHECK names and FK-backing index drops (same issues as 0001) | Review | Hand-written migration |
+| `downgrade base` would always stop halfway once roles are migration-provisioned | Review | 0001's guard ignores `roles` (downgrade code only) |
+| A successful login did not reset failures recorded in the same second | MySQL test | Reset anchored on the row id of the last success |
+| FastAPI 0.143 wraps included routers lazily, so the route-security inventory test was checking **zero** routes and passing | The test's own `checked >= 3` guard | Recursive route walk + completeness check against OpenAPI + planted-route mutation test |
 
 ---
 
-## 9. Known functional limitations
+## 7. End-to-end browser check (real stack)
 
-| ID | Limitation |
-|---|---|
-| F-1, F-2 | Frontend `maskValue` edge cases (repeated spaces, email without `@`). Tracked by `it.fails` tests |
-| F-3 | `roleById()` typing claims a role is always returned |
-| F-4 | Admin can open `/workspace` by URL |
-| F-5 | Fixed demo audit IDs; static "Policy engine online" |
-| F-6 | Single 795 KB JS chunk |
-| F-7 | Recharts 2.x is end-of-life; React Router prints v7 future-flag warnings |
-| F-8 | `MotionConfig` is wrapped twice |
-| F-9 | Fonts load from Google Fonts |
-| F-10 | Dashboards at phone width have not been checked |
-| F-11 | **New:** frontend still uses `src/data/mock.ts`; nothing reads the MySQL data yet |
-| F-12 | **New:** Starlette 1.8 deprecates `httpx` for `TestClient` in favour of `httpx2`. All `httpx2` releases were under 2 weeks old, so it wasn't adopted; the warning is filtered in `pytest.ini` |
-| F-13 | **New:** policy, audit-log and approval tables are deferred (see §5) |
-| F-14 | **New:** `updated_at` relies on MySQL `ON UPDATE CURRENT_TIMESTAMP`; `created_at`/`updated_at` assume the connection's UTC time zone |
+Chromium → `npm run dev` (Vite proxy) → uvicorn → MySQL, with `SESSION_IDLE_TIMEOUT_MINUTES=1`:
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Signed-out `/overview` | redirected to `/login` |
+| 2 | Wrong password | "That email and password do not match an active account." |
+| 3 | Admin sign-in | `/overview` |
+| 4 | Session cookie | `HttpOnly`, `SameSite=Strict`, `Path=/`, browser-session cookie; `document.cookie` is empty; 0 storage items |
+| 5 | Page reload | still signed in (restored from the server) |
+| 6 | Admin opens `/workspace` | redirected to `/overview` |
+| 7 | Admin reads audit events from the page | 200 |
+| 8 | Admin POST without CSRF header | 403 |
+| 9–10 | Sign out; replay the old cookie | cookie gone; replay → 401 `session_invalid` |
+| 11 | Support sign-in via role card | `/workspace` |
+| 12 | Support + `sessionStorage`/`localStorage` set to "admin", open `/overview` | redirected to `/workspace` |
+| 13 | Support calls audit API with `X-Role: admin` | 403 |
+| 14 | 65 s idle | "Your session expired. Please sign in again." shown on `/login` |
+| 15 | 6 wrong passwords | "Too many failed attempts. Try again in about 15 minutes." |
 
 ---
 
-## 10. Frontend test notes (from Task 01A)
+## 8. Test changes (Task 01B baseline → Task 01C)
 
-The test setup (`src/test/setup.ts`) stubs `matchMedia` (to report reduced motion), `ResizeObserver`, `scrollIntoView` and `scrollTo` for jsdom.
-Expected stderr during frontend tests: Recharts "width(0) and height(0)" and React Router future-flag
-notices. Neither is a failure.
+**Backend:** all 91 baseline tests kept (IDs unchanged), plus 115 new (206 total). Baseline expectations that
+were updated because the schema intentionally changed:
+- table list, CHECK/FK counts and head revision (0001 → 0002);
+- seed dataset (no `roles`; 9 staff users for five roles);
+- the downgrade-guard and rollback tests now use customer rows instead of role rows (roles are reference data; `dba` is retired);
+- offline SQL expectations.
+
+**Frontend:** 55 → **71**. 40 baseline tests are unchanged. 15 baseline tests tested insecure prototype behaviour
+or the retired roles, and were replaced:
+
+| Removed baseline test | Reason | Replacement |
+|---|---|---|
+| 4 × `authenticate (demo, frontend-only)` | client-side password check removed (S-1) | `sign-in via the API` (4 tests) |
+| `login stores the role id in sessionStorage…`, `restores the session from sessionStorage…`, `treats an unknown stored role id…` | client-side session removed (S-2) | logout via API with CSRF, restore from server, unknown server role, expiry, server unreachable, legacy key ignored |
+| `known limitation: … sessionStorage value grants admin` | limitation fixed | inverted: storage cannot grant access (2 tests) |
+| `compliance`/`dba` × 2 routing tests | roles not approved | — (4 approved non-admin roles still tested) |
+| `shows the six non-admin role cards` | 4 approved non-admin roles | `shows the four non-admin role cards` |
+| `role login via "Fill demo login"` | button filled a hard-coded password | role login with the role's own account |
+| `demo accounts panel lists all seven accounts` | listed passwords | `lists five accounts and no passwords` |
+
+New frontend tests also cover: API client (credentials, CSRF only on unsafe methods, error normalisation, network errors), role mismatch, rate-limit/server-error/unreachable messages, the session-check screen and expiry notices.
+
+---
+
+## 9. Security status
+
+| ID | Item | Status after 01C |
+|---|---|---|
+| S-1 | Hard-coded demo passwords in the bundle/login page | **Fixed.** No passwords anywhere in the frontend; the production bundle checked |
+| S-2 | Client-side session (role id in sessionStorage) | **Fixed.** Server-side sessions; storage is ignored (tested, including end-to-end) |
+| S-3 | Authorization only in the browser | **Fixed for the API.** Every protected endpoint checks the session and permission on the server. Frontend pages still render bundled mock data, which anyone can read from the JS bundle (synthetic only) |
+| S-4 | Raw synthetic records in the bundle; masking in the browser | **Open.** Server-side masking not implemented |
+| S-5 | Frontend "hash"/"token" uses unsalted FNV-1a | **Open** (display only) |
+| S-6 | No expiry, rate limiting, CSRF | **Fixed:** idle + absolute expiry, rate limits per account and IP, CSRF token + Origin check |
+| S-7 | `npm audit` advisories (vite/esbuild dev server, react-router) | **Open.** Major upgrades needed; keep the dev server on localhost |
+| S-8 | Security headers / CSP | **Partial.** API sends `nosniff`, `no-referrer`, `no-store`. No CSP/HSTS yet (needs the production web server) |
+| S-9 | PII in MySQL stored as plain text | **Open** (synthetic data only) |
+| S-10 | `nishjay_app` has ALL PRIVILEGES | **Open.** Recommended: separate migration and runtime accounts; runtime account with only `SELECT, INSERT` on `audit_events` |
+| S-11 | API had no authentication | **Fixed.** Only `/health`, `/health/db` and login are public |
+| S-12 | No TLS (database connection; local HTTP so the cookie is not `Secure` in dev) | **Open for local dev.** Production enforces `Secure` + `__Host-` cookie; TLS must be configured at deployment |
+| S-13 | **New:** no MFA, no SSO, no self-service password reset (admin CLI only) | Open |
+| S-14 | **New:** account lockout can be triggered by anyone who knows an email (15-min denial of service). Behind the Vite proxy every browser shares the IP `127.0.0.1`, so the per-IP limit is shared; `X-Forwarded-For` is deliberately not trusted | Open; tune for deployment |
+| S-15 | **New:** audit log is append-only in application code only. The app's MySQL account can UPDATE/DELETE rows (a test documents this). Triggers need the SUPER privilege when binary logging is on (MySQL error 1419, verified). No retention policy | Open |
+| S-16 | **New:** an XSS bug would let script act as the user (CSRF does not protect against XSS; HttpOnly only prevents cookie theft). No CSP yet | Open |
+| S-17 | **New:** no breached/common-password check (length/repetition rules only) | Open |
+| S-18 | **New:** `login_attempts.client_ip` is personal data (kept ≤24 h) | Documented |
+
+No real credentials exist in the repository or archive. `.env` is git-ignored and excluded. Passwords are
+never logged. The audit-secrets test scans every audit and attempt row for passwords, tokens and typed emails.
+
+## 10. Known functional limitations
+
+F-1/F-2 (frontend `maskValue` edge cases, tracked by `it.fails`), F-5 (fixed demo audit ids in the Agent
+Center), F-6 (single 798 KB chunk), F-7 (Recharts 2 end-of-life, React Router v7 notices), F-8 (double
+`MotionConfig`), F-9 (Google Fonts), F-10 (phone-width dashboards not checked), F-11 (dashboards still read
+`mock.ts`, not MySQL), F-12 (`httpx2` not adopted), F-14 (UTC relies on the connection time zone).
+F-3 and F-4 are resolved (`roleById` returns `undefined` for unknown roles; admins no longer reach `/workspace`).
+
+New:
+- **F-15:** client-side navigation between mock pages doesn't call the API, so only real user input (clicks or keys, at most one refresh every 5 minutes) keeps a session alive.
+- **F-16:** offline `alembic upgrade --sql` for 0002 deletes the retired roles without the online safety checks. Use online migrations.
+- **F-17:** policy and two-key approval tables are still deferred.

@@ -1,9 +1,11 @@
 """Write a synthetic ``Dataset`` into MySQL. Insert-only: never drops, truncates, updates or overwrites.
 
 Refuses to run unless:
-- the schema is migrated to the current Alembic head, and
-- every seeded table is empty.
-Everything is inserted in ONE transaction, so a failure leaves the database unchanged.
+- the schema is migrated to the current Alembic head (which also provisions the five approved roles), and
+- every business table (customers ... crm_notes) is empty.
+Existing users are never modified: a seeded staff email that already exists (for example an
+administrator created with ``python -m app.cli create-admin``) is reused as-is. Seeded staff get no
+password. Everything is inserted in ONE transaction, so a failure leaves the database unchanged.
 """
 
 from __future__ import annotations
@@ -18,7 +20,10 @@ from app.core.config import BACKEND_DIR
 from app.models import CrmNote, Customer, KycDocument, Loan, Role, SupportTicket, Transaction, User
 from app.seed.synthetic import Dataset
 
-SEEDED_TABLES = [Role, User, Customer, Transaction, SupportTicket, Loan, KycDocument, CrmNote]
+from app.models.enums import RoleCode
+
+BUSINESS_TABLES = [Customer, Transaction, SupportTicket, Loan, KycDocument, CrmNote]
+COUNTED_TABLES = [User, *BUSINESS_TABLES]
 
 
 class SeedRefused(RuntimeError):
@@ -45,9 +50,15 @@ def preflight(conn: Connection) -> None:
             "Run: python -m alembic upgrade head",
             exit_code=4,
         )
+    roles = set(conn.execute(select(Role.code)).scalars())
+    if roles != {r.value for r in RoleCode}:
+        raise SeedRefused(
+            "The roles table does not hold exactly the five approved roles. Run: python -m alembic upgrade head",
+            exit_code=4,
+        )
     non_empty = {
         m.__tablename__: n
-        for m in SEEDED_TABLES
+        for m in BUSINESS_TABLES
         if (n := conn.execute(select(func.count()).select_from(m.__table__)).scalar_one())
     }
     if non_empty:
@@ -68,12 +79,15 @@ def load(engine: Engine, ds: Dataset) -> dict[str, int]:
     with engine.begin() as conn:
         preflight(conn)
 
-        conn.execute(Role.__table__.insert(), ds.roles)
         role_id = _ids(conn, Role.id, Role.code)
-        conn.execute(
-            User.__table__.insert(),
-            [{k: v for k, v in u.items() if k != "role_code"} | {"role_id": role_id[u["role_code"]]} for u in ds.users],
-        )
+        existing = set(conn.execute(select(User.email)).scalars())
+        new_users = [
+            {k: v for k, v in u.items() if k != "role_code"} | {"role_id": role_id[u["role_code"]]}
+            for u in ds.users
+            if u["email"] not in existing
+        ]
+        if new_users:
+            conn.execute(User.__table__.insert(), new_users)
         user_id = _ids(conn, User.id, User.email)
 
         conn.execute(Customer.__table__.insert(), ds.customers)
@@ -99,4 +113,4 @@ def load(engine: Engine, ds: Dataset) -> dict[str, int]:
         if ds.crm_notes:
             conn.execute(CrmNote.__table__.insert(), resolve(ds.crm_notes, {"author_email": "author_user_id"}))
 
-        return {m.__tablename__: conn.execute(select(func.count()).select_from(m.__table__)).scalar_one() for m in SEEDED_TABLES}
+        return {m.__tablename__: conn.execute(select(func.count()).select_from(m.__table__)).scalar_one() for m in COUNTED_TABLES}

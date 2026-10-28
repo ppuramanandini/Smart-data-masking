@@ -4,15 +4,46 @@ import enum
 
 
 class RoleCode(enum.StrEnum):
-    """Matches the frontend role ids in ``src/data/roles.ts``."""
+    """The five approved roles (Task 01C). Matches the frontend role ids in ``src/data/roles.ts``.
+
+    The prototype's 'compliance' and 'dba' roles are retired by migration 0002 and must not be re-added.
+    """
 
     ADMIN = "admin"
     SUPPORT = "support"
     ANALYST = "analyst"
     FRAUD = "fraud"
     LOAN = "loan"
-    COMPLIANCE = "compliance"
-    DBA = "dba"
+
+
+class AuditEventType(enum.StrEnum):
+    LOGIN_SUCCEEDED = "login_succeeded"
+    LOGIN_FAILED = "login_failed"
+    LOGIN_RATE_LIMITED = "login_rate_limited"
+    LOGOUT = "logout"
+    SESSION_EXPIRED = "session_expired"
+    SESSION_INVALID = "session_invalid"
+    SESSION_REVOKED = "session_revoked"
+    ACCESS_DENIED = "access_denied"
+    CSRF_REJECTED = "csrf_rejected"
+    ORIGIN_REJECTED = "origin_rejected"
+    USER_CREATED = "user_created"
+    PASSWORD_SET = "password_set"
+
+
+class AuditOutcome(enum.StrEnum):
+    SUCCESS = "success"
+    FAILURE = "failure"
+    DENIED = "denied"
+
+
+class SessionRevokeReason(enum.StrEnum):
+    LOGOUT = "logout"
+    EXPIRED = "expired"
+    ROTATED = "rotated"
+    ADMIN_REVOKED = "admin_revoked"
+    PASSWORD_CHANGED = "password_changed"
+    USER_INACTIVE = "user_inactive"
 
 
 class CustomerSegment(enum.StrEnum):

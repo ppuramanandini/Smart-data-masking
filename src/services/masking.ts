@@ -22,15 +22,14 @@ export const FIELDS: FieldMeta[] = [
   { key: 'balance', label: 'Balance', sensitivity: 'Low' },
 ]
 
-/** Role × field policy. No role receives raw PII by default; raw access needs two-key approval. */
+/** Role × field policy. No role receives raw PII by default; raw access needs two-key approval.
+ *  DISPLAY ONLY: this runs in the browser on synthetic data and is NOT server-side masking (not implemented yet). */
 export const POLICY: Record<RoleId, Record<Field, Level>> = {
   admin: { name: 'partial', phone: 'redacted', email: 'partial', account: 'partial', card: 'redacted', balance: 'partial' },
   support: { name: 'partial', phone: 'partial', email: 'partial', account: 'partial', card: 'redacted', balance: 'redacted' },
   analyst: { name: 'token', phone: 'redacted', email: 'redacted', account: 'hash', card: 'redacted', balance: 'raw' },
   fraud: { name: 'partial', phone: 'partial', email: 'partial', account: 'partial', card: 'partial', balance: 'raw' },
   loan: { name: 'partial', phone: 'redacted', email: 'redacted', account: 'partial', card: 'redacted', balance: 'raw' },
-  compliance: { name: 'partial', phone: 'partial', email: 'partial', account: 'partial', card: 'redacted', balance: 'partial' },
-  dba: { name: 'redacted', phone: 'redacted', email: 'redacted', account: 'hash', card: 'redacted', balance: 'redacted' },
 }
 
 export interface Customer {

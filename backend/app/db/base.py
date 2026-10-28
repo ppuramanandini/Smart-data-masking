@@ -46,17 +46,18 @@ def pii(level: Sensitivity, note: str = "") -> dict[str, Any]:
     return {"info": {"pii": level.value}, "comment": comment}
 
 
-def str_enum(enum_cls: type[enum.Enum], name: str) -> Enum:
+def str_enum(enum_cls: type[enum.Enum], name: str, *, length: int | None = None) -> Enum:
     """Portable enum: VARCHAR + CHECK constraint (enforced by MySQL >= 8.0.16), storing the enum *values*.
 
     Adding a value later is a simple constraint change rather than an ALTER of a native ENUM.
+    ``length`` pins the VARCHAR size (e.g. to keep an existing column unchanged when values are removed).
     """
     return Enum(
         enum_cls,
         name=name,
         native_enum=False,
         create_constraint=True,
-        length=max(len(m.value) for m in enum_cls),  # type: ignore[attr-defined]
+        length=length or max(len(m.value) for m in enum_cls),  # type: ignore[attr-defined]
         values_callable=lambda e: [m.value for m in e],
         validate_strings=True,
     )

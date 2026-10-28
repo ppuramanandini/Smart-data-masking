@@ -10,7 +10,7 @@ const sevTone = { Critical: 'burgundy', High: 'copper', Medium: 'sage', Low: 'ne
 
 const LEVELS: Level[] = ['raw', 'partial', 'hash', 'token', 'redacted']
 const LEVEL_COLOR: Record<Level, string> = { raw: '#B47752', partial: '#A8B7A0', hash: '#5F9A84', token: '#8DBBA8', redacted: '#183D32' }
-const SHORT: Record<RoleId, string> = { admin: 'Admin', support: 'Support', analyst: 'Analyst', fraud: 'Fraud', loan: 'Loan', compliance: 'Compliance', dba: 'DBA' }
+const SHORT: Record<RoleId, string> = { admin: 'Admin', support: 'Support', analyst: 'Analyst', fraud: 'Fraud', loan: 'Loan' }
 
 const axis = { fontSize: 11, fill: '#6B726C' }
 const tip = { background: '#fff', border: '1px solid #E3DDD0', borderRadius: 8, padding: '10px 12px', fontSize: 12, boxShadow: '0 12px 28px -12px rgba(24,61,50,.25)' }

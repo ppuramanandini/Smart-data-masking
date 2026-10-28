@@ -24,7 +24,6 @@ const REEL: { id: RoleId; label: string }[] = [
   { id: 'analyst', label: 'Analyst' },
   { id: 'fraud', label: 'Fraud' },
   { id: 'loan', label: 'Loan' },
-  { id: 'dba', label: 'DBA' },
 ]
 const CYCLE_MS = 3800
 

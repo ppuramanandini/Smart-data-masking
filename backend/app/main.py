@@ -15,17 +15,24 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
-from app.api.routes import health
+from app.api.routes import admin, auth, health
+from app.auth.audit import AuditWriter
+from app.auth.service import AuthService
+from app.core.clock import Clock
 from app.core.config import Settings, get_settings
+from app.core.errors import install_error_handlers
+from app.core.middleware import install_middleware
 from app.db.session import Database
 
 CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
-CORS_HEADERS = ["Authorization", "Content-Type", "X-Requested-With"]
+CORS_HEADERS = ["Authorization", "Content-Type", "X-Requested-With", "X-CSRF-Token", "X-Request-ID"]
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, clock: Clock | None = None) -> FastAPI:
     settings = settings or get_settings()
+    clock = clock or Clock()
     database = Database(settings)
+    audit = AuditWriter(lambda: database.engine, clock)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -36,7 +43,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="NISHJAY API",
         version=__version__,
-        summary="Backend foundation (Task 01B). No authentication, masking or business endpoints yet.",
+        summary=(
+            "Authentication & authorization foundation (Task 01C). "
+            "No data masking, no dashboard or business endpoints yet."
+        ),
         docs_url=None if is_prod else "/docs",
         redoc_url=None,
         openapi_url=None if is_prod else "/openapi.json",
@@ -44,16 +54,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.database = database
+    app.state.clock = clock
+    app.state.auth = AuthService(settings, lambda: database.engine, clock, audit)
 
+    install_error_handlers(app)
+    install_middleware(app)
     # Narrow CORS: only the explicitly configured origins (default: the local Vite dev server).
+    # In local development the SPA normally calls the API through the Vite proxy (same origin), so CORS
+    # is only needed for direct cross-origin calls.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_credentials=True,
         allow_methods=CORS_METHODS,
         allow_headers=CORS_HEADERS,
+        expose_headers=["X-Request-ID", "Retry-After"],
         max_age=600,
     )
 
     app.include_router(health.router)
+    app.include_router(auth.router)
+    app.include_router(admin.router)
     return app

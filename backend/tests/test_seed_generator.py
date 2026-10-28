@@ -29,7 +29,7 @@ def test_customer_bounds(n):
 
 def test_counts_and_frontend_records(ds):
     assert len(ds.customers) == 150
-    assert len(ds.roles) == 7
+    assert not hasattr(ds, "roles")  # roles come from migration 0002, never from the seed
     assert ds.customers[:8] == FRONTEND_CUSTOMERS
     refs = [c["customer_ref"] for c in ds.customers]
     assert "CUS-1007-T" in refs  # intentional duplicate-looking record is kept
@@ -48,7 +48,7 @@ def test_business_keys_unique(ds, table, key):
 def test_referential_integrity(ds):
     customers = {c["customer_ref"] for c in ds.customers}
     staff = {u["email"] for u in ds.users}
-    roles = {r["code"] for r in ds.roles}
+    roles = {r.value for r in enums.RoleCode}
     assert {u["role_code"] for u in ds.users} <= roles
     for table, staff_key in [("transactions", None), ("support_tickets", "assigned_to_email"), ("loans", "officer_email"),
                              ("kyc_documents", "verified_by_email"), ("crm_notes", "author_email")]:  # fmt: skip
@@ -98,3 +98,9 @@ def test_status_timestamps_consistent(ds):
 
 def test_crm_notes_include_free_text_pii_for_future_masking_demo(ds):
     assert any("full card number" in n["note_text"] for n in ds.crm_notes)
+
+
+def test_staff_only_for_the_five_approved_roles(ds):
+    assert {u["role_code"] for u in ds.users} == {r.value for r in enums.RoleCode}
+    assert not any(u["role_code"] in ("compliance", "dba") for u in ds.users)
+    assert len(ds.users) == 9
