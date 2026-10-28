@@ -39,6 +39,9 @@ class AuditWriter:
         target_user_id: int | None = None,
         reason: str | None = None,
         permission: str | None = None,
+        resource: str | None = None,
+        operation: str | None = None,
+        record_id: str | None = None,
     ) -> None:
         row = {
             "occurred_at": self._clock.now(),
@@ -52,6 +55,9 @@ class AuditWriter:
             "request_id": getattr(request.state, "request_id", None) if request else None,
             "http_method": request.method if request else None,
             "path": request.url.path[:255] if request else None,  # path only, never the query string
+            "resource": resource[:64] if resource else None,
+            "operation": operation[:16] if operation else None,
+            "record_id": record_id[:64] if record_id else None,
         }
         with self._engine.begin() as conn:
             conn.execute(insert(AuditEvent.__table__).values(**row))

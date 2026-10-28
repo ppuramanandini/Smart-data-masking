@@ -1,18 +1,63 @@
 # NISHJAY — Project Status
 
-_Last updated: 2026-10-29 · Task 01C (secure authentication & authorization foundation)_
+_Last updated: 2026-10-29 · Task 02 (deterministic privacy engine), on top of Task 01C (authentication & authorization)_
 
 | Part | State |
 |---|---|
 | Authentication | **Real.** Argon2id passwords; opaque server-side sessions in HttpOnly, SameSite=Strict cookies; idle (30 min) and absolute (8 h) expiry; logout invalidates server-side; failed-login rate limiting; generic errors. |
 | Authorization | **Server-enforced** for every protected API endpoint, from the role stored for the session's user. Five approved roles: admin, support, analyst, fraud, loan. |
 | CSRF | Per-session token in the `X-CSRF-Token` header on state-changing requests, plus Origin checks. |
-| Audit | `audit_events` table: logins, failures, rate limiting, logout, expiry, invalid sessions, revocations, denials, CSRF/Origin rejections, CLI account changes. **Append-only in application code only (not tamper-proof).** |
+| Audit | `audit_events` table: logins, failures, rate limiting, logout, expiry, invalid sessions, revocations, denials, CSRF/Origin rejections, CLI account changes, and (Task 02) `data_access` decisions of the privacy engine. **Append-only in application code only (not tamper-proof).** |
+| Privacy engine | **Real, tested, not yet used by any endpoint** (Task 02). Backend, role-aware, field-level, default-deny decisions and deterministic masking; rules in MySQL `privacy_policy_rules` (**empty by default = deny everything**). See §0. |
 | Frontend | Same design. Login, session restore, logout and expiry go through the API. No passwords or session data in browser storage. Route guards are UX only. |
-| Dashboards / data | **Unchanged and still synthetic.** Admin Overview, Agent Activity Center and Workspace render bundled mock data. **No server-side masking, no privacy orchestrator, no dashboard APIs.** |
+| Dashboards / data | **Unchanged and still synthetic.** Admin Overview, Agent Activity Center and Workspace render bundled mock data. **No dashboard or business-data APIs yet, so the privacy engine protects no workflow today.** |
 
-> Authentication decides *who* the caller is and *which endpoints* they may call. It does **not** mask data.
-> The masking shown in the UI is still a browser-side display of synthetic records (see S-4).
+> Authentication decides *who* the caller is and *which endpoints* they may call. The privacy engine decides *which fields,
+> in what form* — but only once an endpoint passes data through it. The masking shown in the UI is still a browser-side
+> display of synthetic records (see S-4).
+
+---
+
+## 0. Task 02 — Deterministic privacy engine
+
+### Verification (Windows 11, Python 3.12.5, MySQL 8.0.40, Node 22.6.0, npm 10.8.2)
+
+| Check | Result |
+|---|---|
+| Baseline before Task 02 (commit `c36f7dc`, tag `task01c-verified-baseline`) | backend `pytest --require-mysql` **206 passed**; frontend **71 passed**; typecheck and build pass |
+| Backend `pytest --require-mysql` after Task 02 | **581 passed** (206 existing + 375 new: 345 unit, 30 MySQL), no warnings |
+| All 206 baseline test IDs still present | 206/206 (collected from a worktree of the baseline tag and compared) |
+| Migration 0003 on the test DB: upgrade, `alembic check` (no drift), guarded downgrade, re-upgrade, upgrade from 0002 keeping existing rows | Pass (MySQL tests) |
+| Mutation check: planted plaintext fallback, honoured client unmask, ignored repository failure, echoed malformed email, allow-beats-deny | All 5 caught by the new tests |
+| Frontend `npm test` | 71/71 in 4 of 5 full runs. **1 intermittent failure** in a pre-existing test (`App.routing.test.tsx` › `loan is kept out of admin pages and lands on /workspace`). It passed 6/6 when run alone. The frontend is byte-identical to the baseline commit, so this is pre-existing timing flakiness under load (F-18), not a Task 02 regression |
+| Frontend `npm run typecheck`, `npm run build` | Pass |
+| Development database `nishjay_dev` | **Not migrated** by Task 02 (still `0002`). Back up, then `python -m alembic upgrade head` (see `backend/README.md`) |
+
+### What it is
+
+`backend/app/privacy/` (catalog, strategies, policy, repository, engine), model `PrivacyPolicyRule`, migration
+`0003`. Details and rules: `backend/README.md` › *Privacy engine (Task 02)*.
+
+* **Decisions** use the session's database role only, plus resource, field and operation (`read`/`export`), plus the
+  persisted rules. An LLM, agent, prompt or browser value cannot be an input. A client may only ask for a *more*
+  restrictive view; asking for unmasked data where the policy masks is denied.
+* **Default deny**: missing policy, missing field rule, unknown or retired role, invalid operation, unknown resource or
+  field, invalid or unsafe rule (whole request denied), repository failure, unexpected error. Denied fields are
+  omitted. Masking failures produce `[REDACTED]`. Malformed values produce a full mask. There is **no path to
+  plaintext on error**.
+* **Strategies**: `none`, `full`, `partial`, `email`, `phone`, `account`, `name`, `redact`. They are deterministic and use
+  fixed-length masks. This is **not** encryption, tokenisation, format-preserving encryption or anonymisation.
+* **Audit**: one `data_access` event per `protect` call (ids, role, resource, operation, record id, outcome, reason code,
+  request id), with **no field values**. If the audit write fails, no data is returned.
+* **Not included (by design)**: no API that returns business data, no policy-editing endpoint or UI, no unmasking or
+  two-person approval, no default policy. These come with later tasks.
+
+### Test expectation updates (intentional schema change)
+
+As in Task 01C, schema-level expectations were updated because migration 0003 adds a table and constraints:
+`KNOWN_TABLES` (conftest), the registered-table set, CHECK counts (21 → 28), head revision (0002 → 0003) and offline-SQL
+expectations (`ck_audit_events_event_type` is now created twice: in 0002, then widened in 0003). No test was deleted or
+weakened.
 
 ---
 
@@ -29,7 +74,7 @@ _Last updated: 2026-10-29 · Task 01C (secure authentication & authorization fou
 | Migration 0002 on a copy of a 01B-style dev database (7 roles, 12 seeded users) | MySQL 8.0.46 | Pass after a fix (see §6). Roles → 5, 3 password-less placeholder users removed, 150 customers / 1,487 transactions / 273 KYC rows unchanged; `alembic check`: no drift |
 | **End-to-end in a real browser** (Chromium → Vite dev server + proxy → FastAPI → MySQL) | Linux | All 15 checks passed (§7) |
 | Clean extract of `nishjay-task01C-auth-foundation.zip` → fresh venv/npm ci → tests | Linux | See the Task 01C report |
-| **Task 01C on Windows 11 / MySQL 8.0.40** | — | **NOT yet verified.** Follow `backend/README.md` and record the results here |
+| **Task 01C on Windows 11 / MySQL 8.0.40** | Your Windows 11 | **Pass**: backend 206, frontend 71, typecheck, build, `alembic check`, manual admin login (reported by you; baseline re-run before Task 02 matched) |
 
 ---
 
@@ -211,7 +256,7 @@ New frontend tests also cover: API client (credentials, CSRF only on unsafe meth
 | S-1 | Hard-coded demo passwords in the bundle/login page | **Fixed.** No passwords anywhere in the frontend; the production bundle checked |
 | S-2 | Client-side session (role id in sessionStorage) | **Fixed.** Server-side sessions; storage is ignored (tested, including end-to-end) |
 | S-3 | Authorization only in the browser | **Fixed for the API.** Every protected endpoint checks the session and permission on the server. Frontend pages still render bundled mock data, which anyone can read from the JS bundle (synthetic only) |
-| S-4 | Raw synthetic records in the bundle; masking in the browser | **Open.** Server-side masking not implemented |
+| S-4 | Raw synthetic records in the bundle; masking in the browser | **Partly addressed.** The server-side privacy engine exists and is tested (Task 02), but no endpoint serves business data through it yet, and the UI still masks bundled mock data in the browser |
 | S-5 | Frontend "hash"/"token" uses unsalted FNV-1a | **Open** (display only) |
 | S-6 | No expiry, rate limiting, CSRF | **Fixed:** idle + absolute expiry, rate limits per account and IP, CSRF token + Origin check |
 | S-7 | `npm audit` advisories (vite/esbuild dev server, react-router) | **Open.** Major upgrades needed; keep the dev server on localhost |
@@ -241,4 +286,5 @@ F-3 and F-4 are resolved (`roleById` returns `undefined` for unknown roles; admi
 New:
 - **F-15:** client-side navigation between mock pages doesn't call the API, so only real user input (clicks or keys, at most one refresh every 5 minutes) keeps a session alive.
 - **F-16:** offline `alembic upgrade --sql` for 0002 deletes the retired roles without the online safety checks. Use online migrations.
-- **F-17:** policy and two-key approval tables are still deferred.
+- **F-17:** ~~policy table deferred~~ — `privacy_policy_rules` added in Task 02 (empty; no admin UI or API yet). The two-key approval / unmask workflow is still deferred.
+- **F-18 (new, pre-existing):** `App.routing.test.tsx` › `loan is kept out of admin pages…` fails intermittently under full-suite load on Windows (1 of 5 runs; 6/6 when run alone). The test asserts the path right after `settled()`. Frontend code is unchanged since Task 01C.

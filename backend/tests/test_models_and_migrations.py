@@ -16,7 +16,8 @@ from app.db.base import Base
 
 BUSINESS_AND_IDENTITY = {"roles", "users", "customers", "transactions", "support_tickets", "loans", "kyc_documents", "crm_notes"}
 AUTH_TABLES = {"auth_sessions", "login_attempts", "audit_events"}  # Task 01C, migration 0002
-EXPECTED_TABLES = BUSINESS_AND_IDENTITY | AUTH_TABLES
+PRIVACY_TABLES = {"privacy_policy_rules"}  # Task 02, migration 0003
+EXPECTED_TABLES = BUSINESS_AND_IDENTITY | AUTH_TABLES | PRIVACY_TABLES
 
 
 def _ddl() -> str:
@@ -43,7 +44,7 @@ def test_constraint_and_index_names_fit_mysql_and_checks_are_unique_per_schema()
     checks = re.findall(r"CONSTRAINT (\w+) CHECK", ddl)
     dupes = [n for n, c in Counter(checks).items() if c > 1]
     assert not dupes, f"MySQL CHECK names must be unique per database: {dupes}"
-    assert len(checks) == 21  # 18 from 0001 + 3 from 0002
+    assert len(checks) == 28  # 18 from 0001 + 3 from 0002 + 7 from 0003
 
 
 def test_pii_columns_are_classified_and_commented():
@@ -80,7 +81,8 @@ def _cfg(buf: io.StringIO | None = None) -> Config:
 
 def test_single_linear_head():
     script = ScriptDirectory.from_config(_cfg())
-    assert script.get_heads() == ["0002"]
+    assert script.get_heads() == ["0003"]
+    assert script.get_revision("0003").down_revision == "0002"
     assert script.get_revision("0002").down_revision == "0001"
     assert script.get_revision("0001").down_revision is None
 
@@ -99,11 +101,15 @@ def test_offline_upgrade_renders_mysql_ddl(capsys):
         assert f"CREATE TABLE {t}" in sql
     assert "ENGINE=InnoDB" in sql
     checks = re.findall(r"CONSTRAINT (\w+) CHECK", sql)
-    # ck_roles_code is created twice in the script (0001, then narrowed in 0002): unique per final schema.
-    final = [c for c in checks if c != "ck_roles_code"]
-    assert len(final) == len(set(final)) == 20 and checks.count("ck_roles_code") == 2
+    # ck_roles_code is created twice in the script (0001, then narrowed in 0002) and
+    # ck_audit_events_event_type twice (0002, then widened in 0003): unique per final schema.
+    recreated = ("ck_roles_code", "ck_audit_events_event_type")
+    final = [c for c in checks if c not in recreated]
+    assert len(final) == len(set(final)) == 26 and all(checks.count(c) == 2 for c in recreated)
     assert "INSERT INTO alembic_version (version_num) VALUES ('0001')" in sql
     assert "UPDATE alembic_version SET version_num='0002'" in sql
+    assert "UPDATE alembic_version SET version_num='0003'" in sql
+    assert "INSERT INTO privacy_policy_rules" not in sql  # no policy is seeded (default deny)
     for code in ("admin", "support", "analyst", "fraud", "loan"):
         assert f"VALUES ('{code}'," in sql  # approved roles provisioned by the migration
     assert "DELETE FROM roles WHERE code IN ('compliance', 'dba')" in sql

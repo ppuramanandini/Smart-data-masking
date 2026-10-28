@@ -81,6 +81,10 @@ class AuditEvent(Base):
     request_id: Mapped[str | None] = mapped_column(String(64), index=True, comment="X-Request-ID correlation id")
     http_method: Mapped[str | None] = mapped_column(String(10))
     path: Mapped[str | None] = mapped_column(String(255), comment="URL path only; never the query string")
+    # Task 02 (migration 0003): data-access decisions of the privacy engine. Identifiers only, never values.
+    resource: Mapped[str | None] = mapped_column(String(64), comment="dataset of a data_access event")
+    operation: Mapped[str | None] = mapped_column(String(16), comment="privacy operation (read, export)")
+    record_id: Mapped[str | None] = mapped_column(String(64), comment="internal record id; never personal data")
 
 
 @event.listens_for(AuditEvent, "before_update")

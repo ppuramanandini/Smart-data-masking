@@ -31,6 +31,7 @@ KNOWN_TABLES = {
     "alembic_version", "roles", "users", "customers", "transactions",
     "support_tickets", "loans", "kyc_documents", "crm_notes",
     "auth_sessions", "login_attempts", "audit_events",  # Task 01C (migration 0002)
+    "privacy_policy_rules",  # Task 02 (migration 0003)
 }  # fmt: skip
 
 _mysql_skipped: list[str] = []

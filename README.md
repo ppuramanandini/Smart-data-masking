@@ -3,8 +3,9 @@
 React + TypeScript + Vite. Plain CSS design tokens (ivory / forest / copper palette), React Router, Recharts, Framer Motion, Lucide.
 
 **Status (Task 01C):** sign-in is real. It goes through the FastAPI backend (`backend/`), which uses Argon2id
-passwords, HttpOnly session cookies, CSRF protection, rate limiting and server-side permissions. Dashboard data,
-masking, the agent and the assistant are still **synthetic or simulated in the browser**. See `PROJECT_STATUS.md`.
+passwords, HttpOnly session cookies, CSRF protection, rate limiting and server-side permissions. A server-side
+privacy engine exists (Task 02, `backend/app/privacy/`), but no page uses it yet: dashboard data, masking, the agent
+and the assistant on these pages are still **synthetic or simulated in the browser**. See `PROJECT_STATUS.md`.
 
 ## Run (development)
 

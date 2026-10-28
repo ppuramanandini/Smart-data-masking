@@ -9,6 +9,12 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.db.session import Database
+from app.privacy import PrivacyEngine
+
+
+def get_privacy(request: Request) -> PrivacyEngine:
+    """The application's privacy engine. Routes that return business data must pass it through this."""
+    return request.app.state.privacy
 
 
 def get_settings_dep(request: Request) -> Settings:

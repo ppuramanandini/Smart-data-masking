@@ -5,13 +5,19 @@
 - a synthetic-data seed command and health endpoints;
 - **Argon2id password hashing** and **server-side sessions in HttpOnly cookies**, with idle and absolute expiry;
 - **CSRF protection**, **failed-login rate limiting** and **server-side permissions** for the five approved roles;
-- a **security audit log**, and an **account CLI**.
+- a **security audit log**, and an **account CLI**;
+- **Task 02:** a **deterministic privacy engine** (`app/privacy/`): role-aware, field-level, default-deny
+  decisions and backend masking, with rules stored in MySQL (`privacy_policy_rules`). See
+  [Privacy engine](#privacy-engine-task-02).
 
-It still has **no data masking, no dashboard or business endpoints, and no privacy orchestrator**.
-Authentication only establishes *who* is calling and *which endpoints* they may call.
+It still has **no dashboard or business-data endpoints and no AI/LLM components**. The privacy engine is
+ready for those endpoints but **no route uses it yet**, so it does not protect any workflow today.
+Authentication establishes *who* is calling and *which endpoints* they may call.
 
 Target: Windows 11 · Python 3.12.5 · MySQL Community Server 8.0.40 · Node.js 22.6.0 · npm 10.8.2.
-Tested here on Linux with Python 3.12.5 and MySQL 8.0.46. **The Task 01C changes have not been run on Windows yet.**
+Task 01C was tested on Linux (MySQL 8.0.46) and then verified on Windows 11 with MySQL 8.0.40. Task 02 was
+tested on Windows 11 with Python 3.12.5, MySQL 8.0.40, Node 22.6.0 and npm 10.8.2: `pytest --require-mysql`
+**581 passed** (see `PROJECT_STATUS.md`).
 
 ---
 
@@ -82,10 +88,16 @@ MySQL commits each schema change immediately, so a failed migration cannot be ro
 Then:
 
 ```powershell
-python -m alembic upgrade head         # applies 0002 (auth tables, five approved roles)
-python -m alembic current              # expect: 0002 (head)
+python -m alembic upgrade head         # applies 0002 (auth tables, five approved roles) and 0003 (privacy rules)
+python -m alembic current              # expect: 0003 (head)
 python -m alembic check                # expect: No new upgrade operations detected.
 ```
+
+Migration **0003** (Task 02) is additive: it creates the empty `privacy_policy_rules` table and adds three
+nullable columns (`resource`, `operation`, `record_id`) and the `data_access` event type to `audit_events`.
+No existing row is changed. No policy rules are inserted, so the privacy engine denies every field until
+rules are added. Its downgrade refuses while rules or `data_access` audit events exist (override:
+`-x allow_data_loss=true`, which deletes them).
 
 Migration **0002** makes these changes:
 - It creates `auth_sessions`, `login_attempts` and `audit_events`.
@@ -204,6 +216,61 @@ module permissions will be added with those endpoints.
 
 ---
 
+## Privacy engine (Task 02)
+
+`app/privacy/` decides, for each field of a business record, whether the caller may receive it and in what
+form. It is a security boundary, not a formatting helper, and it is independent of any AI output.
+
+| Module | Role |
+|---|---|
+| `catalog.py` | Resources (`customers`, `transactions`, `support_tickets`, `loans`, `kyc_documents`, `crm_notes`) and their fields, each with a kind that limits the allowed strategies. Sensitivity comes from the column's PII tag |
+| `strategies.py` | Pure masking functions: `none`, `full`, `partial`, `email`, `phone`, `account`, `name`, `redact` |
+| `policy.py` | `PolicyRule` (strict validation) and conflict resolution |
+| `repository.py` | `SqlPolicyRepository` (table `privacy_policy_rules`, read-only) and `StaticPolicyRepository` (tests only; not durable) |
+| `engine.py` | `PrivacyEngine.evaluate` (decision only), `protect` / `protect_many` (decision → masking → one `data_access` audit event) |
+
+**Usage in a future endpoint** (after `require_permission(...)`):
+```python
+result = privacy.protect(Principal.from_session(ctx), AccessRequest(resource="customers", operation="read"),
+                         row, record_id=row["id"], http_request=request)
+```
+
+**Inputs.** The role comes only from the session (the user's database role). `AccessRequest` holds only
+the resource, operation, fields and optional per-field *views*, and rejects any other key (`role`,
+`user_id`, `unmask`, ...). A requested view may only be **more** restrictive (`full`/`redact`). Asking for
+`none` where the policy masks the field denies that field (`unmask_not_permitted`).
+
+**Default deny.** Each of these denies: unknown or retired role; an operation other than `read`/`export`;
+an unknown resource or field; no rules for the role, resource and operation; no rule for a field; any
+invalid rule in the matching set (the whole request is denied, `invalid_policy`); the policy store being
+unreachable (`policy_unavailable`); any unexpected error (`evaluation_error`). Denied fields are **left out**
+of the output. A `read` rule never grants `export`.
+
+**Rule validation.** A rule must name one of the five roles, a catalog resource and field, `read` or
+`export`, and `allow` with a strategy or `deny` with none. The strategy must suit the field's kind (no
+`partial` on free-text notes, no `email` on a phone field). Reveal counts must fit the strategy:
+`partial` 1–4 characters in total, `email` ≤1, `phone`/`account` ≤4 final characters, `name` 1–2 per word.
+Unmasked (`none`) **export** of any field classified as personal data is rejected. MySQL CHECK constraints
+and a unique key on (role, resource, field, operation) enforce the structural rules again in the database.
+
+**Conflicts** (only possible from non-database sources): any `deny` wins; identical `allow` rules collapse;
+differing `allow` rules become `redact` if any of them redacts, otherwise `full`.
+
+**Masking behaviour.** Output is deterministic, and masks have a fixed length. Malformed, empty or too-short
+values produce `••••••`, never the original. An unsupported value type produces `[REDACTED]` and the audit
+reason `masking_failed`. Unicode is NFC-normalised, and values with control characters are fully masked.
+`None` stays `None`, except under `full`/`redact`. Masking is **not** encryption, tokenisation or
+anonymisation.
+
+**Audit.** Every `protect` call writes one `data_access` event to `audit_events`: actor id and role,
+resource, operation, record id, outcome (`success`/`denied`/`failure`), reason code and request id.
+**Never field values.** If the audit write fails, no data is returned.
+
+**No rules exist by default.** No endpoint edits rules; policy administration belongs to the Admin
+Dashboard task. Until then, every role is denied every field.
+
+---
+
 ## Layout
 
 ```
@@ -216,9 +283,11 @@ backend/
 │  │                        dependencies (current_session, require_permission, require_csrf), audit writer
 │  ├─ api/routes/           health.py, auth.py, admin.py
 │  ├─ db/                   base (naming convention, PII tags), session (engine, session scope)
-│  ├─ models/               identity (Role, User), banking (6 tables), security (AuthSession, LoginAttempt, AuditEvent)
+│  ├─ models/               identity (Role, User), banking (6 tables), security (AuthSession, LoginAttempt, AuditEvent),
+│  │                        privacy (PrivacyPolicyRule)
+│  ├─ privacy/              Task 02: catalog, strategies, policy, repository, engine
 │  ├─ schemas/              response/request models
 │  └─ seed/                 synthetic generator + insert-only loader + CLI
-├─ alembic/versions/        0001 initial schema · 0002 auth & audit, five approved roles
+├─ alembic/versions/        0001 initial schema · 0002 auth & audit, five approved roles · 0003 privacy rules, data-access audit
 └─ tests/                   unit tests + tests/mysql (integration, marker "mysql")
 ```

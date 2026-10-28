@@ -11,7 +11,7 @@ from app.models import Customer, Role, Transaction
 from tests.conftest import alembic_config
 
 EXPECTED = {"roles", "users", "customers", "transactions", "support_tickets", "loans", "kyc_documents", "crm_notes",
-            "auth_sessions", "login_attempts", "audit_events"}  # fmt: skip
+            "auth_sessions", "login_attempts", "audit_events", "privacy_policy_rules"}  # fmt: skip
 
 CUSTOMER = {
     "customer_ref": "CUS-T1", "full_name": "Test Person", "phone": "+91 90000 00000", "email": "t@example.test",
@@ -42,8 +42,8 @@ def test_migration_creates_all_tables_innodb_utf8mb4(mysql_engine):
             text("SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=:db"), {"db": db}
         ).scalar_one()
     assert all(r.ENGINE == "InnoDB" and r.TABLE_COLLATION == "utf8mb4_0900_ai_ci" for r in rows)
-    assert version == "0002"
-    assert checks == 21 and fks == 13  # 0001: 18 / 10; 0002 adds 3 / 3
+    assert version == "0003"
+    assert checks == 28 and fks == 13  # 0001: 18 / 10; 0002 adds 3 / 3; 0003 adds 7 / 0
 
 
 def test_models_match_migrated_schema(mysql_url, mysql_engine):

@@ -23,6 +23,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import install_error_handlers
 from app.core.middleware import install_middleware
 from app.db.session import Database
+from app.privacy import PrivacyEngine, SqlPolicyRepository
 
 CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 CORS_HEADERS = ["Authorization", "Content-Type", "X-Requested-With", "X-CSRF-Token", "X-Request-ID"]
@@ -44,8 +45,8 @@ def create_app(settings: Settings | None = None, *, clock: Clock | None = None) 
         title="NISHJAY API",
         version=__version__,
         summary=(
-            "Authentication & authorization foundation (Task 01C). "
-            "No data masking, no dashboard or business endpoints yet."
+            "Authentication & authorization foundation (Task 01C) and deterministic privacy engine (Task 02). "
+            "No dashboard or business-data endpoints yet."
         ),
         docs_url=None if is_prod else "/docs",
         redoc_url=None,
@@ -56,6 +57,8 @@ def create_app(settings: Settings | None = None, *, clock: Clock | None = None) 
     app.state.database = database
     app.state.clock = clock
     app.state.auth = AuthService(settings, lambda: database.engine, clock, audit)
+    # Task 02: rules from MySQL (privacy_policy_rules; empty = deny everything). Not used by a route yet.
+    app.state.privacy = PrivacyEngine(SqlPolicyRepository(lambda: database.engine), audit)
 
     install_error_handlers(app)
     install_middleware(app)

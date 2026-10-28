@@ -45,6 +45,9 @@ class AuditEventOut(BaseModel):
     request_id: str | None
     http_method: str | None
     path: str | None
+    resource: str | None = None
+    operation: str | None = None
+    record_id: str | None = None
 
 
 class RevokeSessionsOut(BaseModel):

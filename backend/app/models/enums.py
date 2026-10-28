@@ -29,6 +29,7 @@ class AuditEventType(enum.StrEnum):
     ORIGIN_REJECTED = "origin_rejected"
     USER_CREATED = "user_created"
     PASSWORD_SET = "password_set"
+    DATA_ACCESS = "data_access"  # Task 02: privacy engine decision (outcome success / denied / failure)
 
 
 class AuditOutcome(enum.StrEnum):
@@ -44,6 +45,32 @@ class SessionRevokeReason(enum.StrEnum):
     ADMIN_REVOKED = "admin_revoked"
     PASSWORD_CHANGED = "password_changed"
     USER_INACTIVE = "user_inactive"
+
+
+class PrivacyOperation(enum.StrEnum):
+    """Operations the privacy engine evaluates (Task 02). Each needs its own explicit policy rules:
+    a READ rule never implies EXPORT."""
+
+    READ = "read"
+    EXPORT = "export"
+
+
+class PolicyEffect(enum.StrEnum):
+    ALLOW = "allow"
+    DENY = "deny"
+
+
+class MaskingStrategy(enum.StrEnum):
+    """How an allowed field is presented. Only ``NONE`` returns the stored value unchanged."""
+
+    NONE = "none"  # original value; only when a rule explicitly says so
+    FULL = "full"  # fixed-length mask
+    PARTIAL = "partial"  # first/last characters per the rule's reveal counts
+    EMAIL = "email"  # masked local part, domain kept
+    PHONE = "phone"  # last digits only
+    ACCOUNT = "account"  # last characters of an account/card/document number only
+    NAME = "name"  # leading characters of each word only
+    REDACT = "redact"  # redaction marker
 
 
 class CustomerSegment(enum.StrEnum):
