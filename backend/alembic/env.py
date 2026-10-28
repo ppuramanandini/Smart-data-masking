@@ -29,9 +29,12 @@ OFFLINE_DIALECT_URL = "mysql+pymysql://"
 
 
 def _resolve_url() -> str | None:
-    explicit = config.attributes.get("database_url")
-    if explicit:
-        parse_mysql_url(explicit, field="database_url")
+    # A programmatic caller (the test suite) that sets the attribute - even to None - is authoritative,
+    # and the environment / .env is not consulted.
+    if "database_url" in config.attributes:
+        explicit = config.attributes["database_url"]
+        if explicit is not None:
+            parse_mysql_url(explicit, field="database_url")
         return explicit
     settings = Settings()
     return settings.database_url.get_secret_value() if settings.database_url else None
@@ -60,7 +63,10 @@ def run_migrations_online() -> None:
             "DATABASE_URL is not set. Copy backend/.env.example to backend/.env and fill it in, "
             "or set the DATABASE_URL environment variable."
         )
-    connectable = build_engine(url, Settings(_env_file=None), null_pool=True)
+    # Pool/timeouts only; the URL is passed explicitly, so env URLs must not be re-validated here.
+    connectable = build_engine(
+        url, Settings(_env_file=None, app_env="test", database_url=None, test_database_url=None), null_pool=True
+    )
     try:
         with connectable.connect() as connection:
             context.configure(connection=connection, **_common_options())

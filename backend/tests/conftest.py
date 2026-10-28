@@ -65,9 +65,24 @@ def _require_mysql(config: pytest.Config) -> bool:
     return bool(config.getoption("--require-mysql")) or os.environ.get("NISHJAY_REQUIRE_MYSQL") == "1"
 
 
+SETTINGS_ENV_VARS = (
+    "APP_ENV", "DATABASE_URL", "TEST_DATABASE_URL", "CORS_ORIGINS",
+    "DB_POOL_SIZE", "DB_POOL_RECYCLE_SECONDS", "DB_CONNECT_TIMEOUT_SECONDS",
+)  # fmt: skip
+
+
 @pytest.fixture
-def make_settings():
-    """Build Settings without reading backend/.env."""
+def clean_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """Remove every NISHJAY setting from the process environment for one test."""
+    for var in SETTINGS_ENV_VARS:
+        monkeypatch.delenv(var, raising=False)
+    return monkeypatch
+
+
+@pytest.fixture
+def make_settings(clean_env: pytest.MonkeyPatch):
+    """Build Settings from explicit values only: ignores backend/.env AND the process environment,
+    so a DATABASE_URL set in your shell can never change a unit test's outcome."""
 
     def _make(**overrides) -> Settings:
         return Settings(_env_file=None, **overrides)
@@ -123,7 +138,9 @@ def reset_schema(url: str, engine: Engine) -> None:
 
 @pytest.fixture(scope="module")
 def mysql_engine(mysql_url: str) -> Iterator[Engine]:
-    engine = build_engine(mysql_url, Settings(_env_file=None), null_pool=True)
+    engine = build_engine(
+        mysql_url, Settings(_env_file=None, app_env="test", database_url=None, test_database_url=None), null_pool=True
+    )
     try:
         reset_schema(mysql_url, engine)
         yield engine

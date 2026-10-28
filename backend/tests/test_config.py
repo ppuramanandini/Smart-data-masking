@@ -18,7 +18,8 @@ def test_defaults_without_env(make_settings):
     assert s.safe_database_label() == "<not configured>"
 
 
-def test_reads_environment_variables(monkeypatch):
+def test_reads_environment_variables(clean_env):
+    monkeypatch = clean_env
     monkeypatch.setenv("DATABASE_URL", GOOD)
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("CORS_ORIGINS", "http://localhost:5173")
@@ -106,9 +107,8 @@ def test_numeric_limits(make_settings, field, value):
         make_settings(**{field: value})
 
 
-def test_env_example_is_valid_and_contains_placeholders_only(monkeypatch):
-    for var in ("APP_ENV", "DATABASE_URL", "TEST_DATABASE_URL", "CORS_ORIGINS"):
-        monkeypatch.delenv(var, raising=False)  # real environment variables would override the file
+def test_env_example_is_valid_and_contains_placeholders_only(clean_env):
+    # clean_env: real environment variables would otherwise override the file's values
     example = BACKEND_DIR / ".env.example"
     text = example.read_text(encoding="utf-8")
     s = Settings(_env_file=example)

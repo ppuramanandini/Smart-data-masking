@@ -15,7 +15,8 @@ from app.models import Role
 
 
 def _settings(url: str) -> Settings:
-    return Settings(_env_file=None, database_url=url, db_connect_timeout_seconds=3)
+    # Explicit values override the process environment (e.g. a TEST_DATABASE_URL exported in the shell).
+    return Settings(_env_file=None, app_env="test", database_url=url, test_database_url=None, db_connect_timeout_seconds=3)
 
 
 def test_health_db_ok_against_real_mysql(mysql_url, mysql_engine):

@@ -22,8 +22,10 @@ _Last updated: 2026-10-28 · Task 01B (FastAPI + MySQL backend foundation)_
 | Same four frontend checks, re-run after Task 01B | Linux x64, Node 22.6.0, npm 10.8.2 | Pass · 55/55 · bundle hashes unchanged (`index-C2eBf2ew.js`, `index-BA5HJO38.css`) |
 | Backend `pip install -r requirements.txt` + `pip check` | Linux, **Python 3.12.5**, fresh venv | Pass |
 | Windows wheel availability for every pinned package (cp312 / win_amd64) | `pip download --platform win_amd64` | All 33 available as wheels; no compiler needed |
-| Backend `pytest --require-mysql` (run 3×) | Linux, Python 3.12.5, **MySQL 8.0.46** (Ubuntu build) | **91 passed** (70 unit + 21 MySQL integration), every run |
-| Backend `pytest` with no MySQL configured | same | 70 passed, 19 MySQL tests **skipped with banner "MySQL INTEGRATION TESTS NOT RUN"** |
+| Backend `pytest --require-mysql` | Linux, Python 3.12.5, **MySQL 8.0.46** (Ubuntu build) | **91 passed** (70 unit + 21 MySQL integration), with config from `backend/.env` **and** separately from environment variables only |
+| Backend `pytest -m "not mysql"` with a hostile shell (`DATABASE_URL=postgresql://…`, `APP_ENV=production`, `CORS_ORIGINS=*`) | same | 70 passed. Unit tests ignore the shell environment |
+| Backend `pytest` with no MySQL configured | same | 70 passed, 21 MySQL tests **skipped with banner "MySQL INTEGRATION TESTS NOT RUN"** |
+| Archive check: extract the ZIP into an empty folder, fresh venv (stock pip 24.2), install, test | same | See the Task 01B report. This step found and fixed a test-isolation bug (config from env vars) |
 | `alembic upgrade head` → `check` → `downgrade base` → `upgrade head` | MySQL 8.0.46 dev database | Pass; `check` reports no drift |
 | `python -m app.seed` on the dev database | MySQL 8.0.46 | 2,266 rows written; second run refused (exit 3) |
 | Live server via the documented `uvicorn` command + `curl` | Linux | `/health` 200, `/health/db` 200, CORS allowed for `http://localhost:5173`, rejected (400) for others; no credentials in the log |

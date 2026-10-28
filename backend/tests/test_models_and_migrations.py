@@ -72,6 +72,7 @@ def test_financial_rows_restrict_customer_deletion():
 def _cfg(buf: io.StringIO | None = None) -> Config:
     cfg = Config(str(BACKEND_DIR / "alembic.ini"), stdout=buf or io.StringIO())
     cfg.attributes["configure_logger"] = False
+    cfg.attributes["database_url"] = None  # never read .env or the environment in these unit tests
     return cfg
 
 
@@ -86,11 +87,9 @@ def test_alembic_ini_contains_no_url():
     assert re.search(r"^sqlalchemy\.url\s*=\s*$", text, re.M)
 
 
-def test_offline_upgrade_renders_mysql_ddl(monkeypatch, capsys):
-    # Offline mode needs no database and no credentials.
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+def test_offline_upgrade_renders_mysql_ddl(capsys):
+    # Offline mode needs no database and no credentials (database_url=None -> dialect-only URL).
     cfg = _cfg()
-    cfg.attributes["database_url"] = None
     command.upgrade(cfg, "head", sql=True)
     sql = capsys.readouterr().out
     for t in EXPECTED_TABLES | {"alembic_version"}:
