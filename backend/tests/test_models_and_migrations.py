@@ -1,0 +1,109 @@
+"""Schema checks that need no database: model metadata, MySQL DDL, and offline Alembic SQL."""
+
+import io
+import re
+from collections import Counter
+
+from alembic import command
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from sqlalchemy.dialects import mysql
+from sqlalchemy.schema import CreateTable
+
+import app.models  # noqa: F401
+from app.core.config import BACKEND_DIR
+from app.db.base import Base
+
+EXPECTED_TABLES = {"roles", "users", "customers", "transactions", "support_tickets", "loans", "kyc_documents", "crm_notes"}
+
+
+def _ddl() -> str:
+    d = mysql.dialect()
+    return "\n".join(str(CreateTable(t).compile(dialect=d)) for t in Base.metadata.sorted_tables)
+
+
+def test_expected_tables_registered():
+    assert set(Base.metadata.tables) == EXPECTED_TABLES
+
+
+def test_every_table_is_innodb_utf8mb4():
+    for t in Base.metadata.tables.values():
+        assert t.kwargs["mysql_engine"] == "InnoDB"
+        assert t.kwargs["mysql_charset"] == "utf8mb4"
+        assert t.kwargs["mysql_collate"] == "utf8mb4_0900_ai_ci"
+
+
+def test_constraint_and_index_names_fit_mysql_and_checks_are_unique_per_schema():
+    ddl = _ddl()
+    names = re.findall(r"CONSTRAINT (\w+)", ddl)
+    names += [ix.name for t in Base.metadata.tables.values() for ix in t.indexes]
+    assert all(n and len(n) <= 64 for n in names)
+    checks = re.findall(r"CONSTRAINT (\w+) CHECK", ddl)
+    dupes = [n for n, c in Counter(checks).items() if c > 1]
+    assert not dupes, f"MySQL CHECK names must be unique per database: {dupes}"
+    assert len(checks) == 18
+
+
+def test_pii_columns_are_classified_and_commented():
+    t = Base.metadata.tables
+    assert t["customers"].c.card_number.info["pii"] == "high"
+    assert t["customers"].c.account_number.info["pii"] == "high"
+    assert t["kyc_documents"].c.document_number.info["pii"] == "high"
+    assert t["crm_notes"].c.note_text.info["pii"] == "high"
+    for table in t.values():
+        for col in table.c:
+            if "pii" in col.info:
+                assert col.comment and col.comment.startswith("PII:")
+
+
+def test_password_hash_is_nullable_no_auth_yet():
+    assert Base.metadata.tables["users"].c.password_hash.nullable is True
+
+
+def test_financial_rows_restrict_customer_deletion():
+    for name in ("transactions", "support_tickets", "loans", "kyc_documents", "crm_notes"):
+        fk = next(iter(Base.metadata.tables[name].c.customer_id.foreign_keys))
+        assert fk.ondelete == "RESTRICT"
+
+
+# ------------------------------------------------------------------ Alembic configuration (no DB)
+
+
+def _cfg(buf: io.StringIO | None = None) -> Config:
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"), stdout=buf or io.StringIO())
+    cfg.attributes["configure_logger"] = False
+    return cfg
+
+
+def test_single_linear_head():
+    script = ScriptDirectory.from_config(_cfg())
+    assert script.get_heads() == ["0001"]
+    assert script.get_revision("0001").down_revision is None
+
+
+def test_alembic_ini_contains_no_url():
+    text = (BACKEND_DIR / "alembic.ini").read_text(encoding="utf-8")
+    assert re.search(r"^sqlalchemy\.url\s*=\s*$", text, re.M)
+
+
+def test_offline_upgrade_renders_mysql_ddl(monkeypatch, capsys):
+    # Offline mode needs no database and no credentials.
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    cfg = _cfg()
+    cfg.attributes["database_url"] = None
+    command.upgrade(cfg, "head", sql=True)
+    sql = capsys.readouterr().out
+    for t in EXPECTED_TABLES | {"alembic_version"}:
+        assert f"CREATE TABLE {t}" in sql
+    assert "ENGINE=InnoDB" in sql
+    checks = re.findall(r"CONSTRAINT (\w+) CHECK", sql)
+    assert len(checks) == len(set(checks)) == 18
+    assert "INSERT INTO alembic_version (version_num) VALUES ('0001')" in sql
+
+
+def test_offline_downgrade_renders_drop_tables_only(capsys):
+    cfg = _cfg()
+    command.downgrade(cfg, "0001:base", sql=True)
+    sql = capsys.readouterr().out
+    assert sql.count("DROP TABLE") == len(EXPECTED_TABLES)
+    assert "DROP INDEX" not in sql  # MySQL error 1553 if FK-backing indexes are dropped first

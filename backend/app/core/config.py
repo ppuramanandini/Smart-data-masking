@@ -1,0 +1,127 @@
+"""Application settings, read from environment variables and an optional ``backend/.env`` file.
+
+Secrets (database URLs contain passwords) are held as ``SecretStr`` so they never appear in
+``repr()``, logs or validation error messages (``hide_input_in_errors``).
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+ENV_FILE = BACKEND_DIR / ".env"
+
+REQUIRED_DRIVER = "mysql+pymysql"
+DEFAULT_DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+
+def parse_mysql_url(raw: str, *, field: str) -> URL:
+    """Validate that ``raw`` is a MySQL/PyMySQL URL with a database name. Never echoes the URL."""
+    try:
+        url = make_url(raw)
+    except ArgumentError:
+        raise ValueError(f"{field} is not a valid SQLAlchemy URL") from None
+    if url.drivername != REQUIRED_DRIVER:
+        raise ValueError(
+            f"{field} must use the '{REQUIRED_DRIVER}' driver (MySQL 8 via PyMySQL); got '{url.drivername}'"
+        )
+    if not url.database:
+        raise ValueError(f"{field} must include a database name, e.g. .../nishjay_dev")
+    if not url.host:
+        raise ValueError(f"{field} must include a host")
+    return url
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=ENV_FILE,
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+        hide_input_in_errors=True,  # validation errors must never print a URL containing a password
+    )
+
+    app_env: Literal["development", "test", "production"] = "development"
+
+    database_url: SecretStr | None = None
+    test_database_url: SecretStr | None = None
+
+    cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=lambda: list(DEFAULT_DEV_ORIGINS))
+
+    db_pool_size: int = Field(default=5, ge=1, le=50)
+    db_pool_recycle_seconds: int = Field(default=1800, ge=60, le=28800)
+    db_connect_timeout_seconds: int = Field(default=5, ge=1, le=60)
+
+    @field_validator("database_url", "test_database_url", mode="before")
+    @classmethod
+    def _blank_is_none(cls, v: object) -> object:
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
+
+    @field_validator("database_url", "test_database_url")
+    @classmethod
+    def _validate_mysql_url(cls, v: SecretStr | None, info) -> SecretStr | None:
+        if v is not None:
+            parse_mysql_url(v.get_secret_value(), field=info.field_name.upper())
+        return v
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _split_origins(cls, v: object) -> object:
+        if isinstance(v, str):
+            return [o.strip() for o in v.split(",") if o.strip()]
+        return v
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _validate_origins(cls, origins: list[str]) -> list[str]:
+        for o in origins:
+            if "*" in o:
+                raise ValueError("CORS_ORIGINS must list explicit origins; wildcards are not allowed")
+            parts = urlsplit(o)
+            if parts.scheme not in ("http", "https") or not parts.netloc or parts.path not in ("", "/"):
+                raise ValueError(f"Invalid CORS origin '{o}': use scheme://host[:port] with no path")
+        return [o.rstrip("/") for o in origins]
+
+    @model_validator(mode="after")
+    def _cross_checks(self) -> Settings:
+        if self.test_database_url is not None:
+            test_url = make_url(self.test_database_url.get_secret_value())
+            if not test_url.database.endswith("_test"):
+                raise ValueError(
+                    "TEST_DATABASE_URL database name must end with '_test' "
+                    "(integration tests create and drop tables in it)"
+                )
+            if self.database_url is not None:
+                main = make_url(self.database_url.get_secret_value())
+                if (main.host, main.port, main.database) == (test_url.host, test_url.port, test_url.database):
+                    raise ValueError("TEST_DATABASE_URL must point to a different database than DATABASE_URL")
+        if self.app_env == "production" and self.database_url is None:
+            raise ValueError("DATABASE_URL is required when APP_ENV=production")
+        return self
+
+    # --- helpers that never expose the password ---
+    @property
+    def database_configured(self) -> bool:
+        return self.database_url is not None
+
+    def safe_database_label(self) -> str:
+        """Human-readable target for logs: driver://host:port/db (no user, no password)."""
+        if self.database_url is None:
+            return "<not configured>"
+        u = make_url(self.database_url.get_secret_value())
+        return f"{u.drivername}://{u.host}:{u.port or 3306}/{u.database}"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

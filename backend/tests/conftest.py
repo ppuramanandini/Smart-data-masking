@@ -1,0 +1,133 @@
+"""Shared fixtures.
+
+Unit tests never read the developer's ``backend/.env`` (they build ``Settings(_env_file=None, ...)``).
+
+MySQL integration tests (``tests/mysql/``, marker ``mysql``) need ``TEST_DATABASE_URL``, from the
+environment or ``backend/.env``. Its database name must end in ``_test``. If it is missing the tests
+are SKIPPED with an explicit reason and a banner at the end of the run. ``--require-mysql`` (or
+``NISHJAY_REQUIRE_MYSQL=1``) turns that into a failure.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from pydantic import ValidationError
+from sqlalchemy import Engine, inspect
+
+from app.core.config import BACKEND_DIR, Settings
+from app.db.session import build_engine
+
+KNOWN_TABLES = {
+    "alembic_version", "roles", "users", "customers", "transactions",
+    "support_tickets", "loans", "kyc_documents", "crm_notes",
+}  # fmt: skip
+
+_mysql_skipped: list[str] = []
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--require-mysql",
+        action="store_true",
+        default=False,
+        help="fail (instead of skip) when the MySQL integration database is not configured",
+    )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    mysql_dir = Path(__file__).parent / "mysql"
+    for item in items:
+        if mysql_dir in Path(str(item.fspath)).parents:
+            item.add_marker(pytest.mark.mysql)
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    if report.skipped and "mysql" in report.keywords and report.when in ("setup", "call"):
+        _mysql_skipped.append(report.nodeid)
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config) -> None:  # noqa: ANN001
+    if _mysql_skipped:
+        tr = terminalreporter
+        tr.write_sep("!", "MySQL INTEGRATION TESTS NOT RUN", red=True, bold=True)
+        tr.write_line(f"{len(_mysql_skipped)} MySQL test(s) were SKIPPED: database persistence was NOT verified.")
+        tr.write_line("Set TEST_DATABASE_URL (see backend/.env.example) and re-run, or use --require-mysql.")
+
+
+def _require_mysql(config: pytest.Config) -> bool:
+    return bool(config.getoption("--require-mysql")) or os.environ.get("NISHJAY_REQUIRE_MYSQL") == "1"
+
+
+@pytest.fixture
+def make_settings():
+    """Build Settings without reading backend/.env."""
+
+    def _make(**overrides) -> Settings:
+        return Settings(_env_file=None, **overrides)
+
+    return _make
+
+
+# ---------------------------------------------------------------------------- MySQL helpers
+
+
+@pytest.fixture(scope="session")
+def mysql_url(request: pytest.FixtureRequest) -> str:
+    try:
+        env_url = os.environ.get("TEST_DATABASE_URL")
+        settings = Settings(_env_file=None, test_database_url=env_url) if env_url else Settings()
+    except ValidationError as exc:
+        pytest.fail(f"Invalid MySQL test configuration:\n{exc}", pytrace=False)
+    if settings.test_database_url is None:
+        msg = "MySQL integration test NOT RUN: TEST_DATABASE_URL is not set"
+        if _require_mysql(request.config):
+            pytest.fail(msg + " (and --require-mysql was given)", pytrace=False)
+        pytest.skip(msg)
+    return settings.test_database_url.get_secret_value()
+
+
+def alembic_config(url: str, *, allow_data_loss: bool = False) -> Config:
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.attributes["database_url"] = url
+    cfg.attributes["configure_logger"] = False
+    cfg.cmd_opts = argparse.Namespace(x=["allow_data_loss=true"] if allow_data_loss else [])
+    return cfg
+
+
+def _assert_only_our_tables(engine: Engine) -> None:
+    db = engine.url.database or ""
+    assert db.endswith("_test"), f"refusing to use database '{db}': name must end with _test"
+    existing = set(inspect(engine).get_table_names())
+    foreign = existing - KNOWN_TABLES
+    if foreign:
+        pytest.fail(
+            f"Test database '{db}' contains tables this project did not create: {sorted(foreign)}. "
+            "Refusing to touch it. Use an empty, dedicated *_test database.",
+            pytrace=False,
+        )
+
+
+def reset_schema(url: str, engine: Engine) -> None:
+    """Bring the dedicated *_test database to a clean, migrated state."""
+    _assert_only_our_tables(engine)
+    command.downgrade(alembic_config(url, allow_data_loss=True), "base")
+    command.upgrade(alembic_config(url), "head")
+
+
+@pytest.fixture(scope="module")
+def mysql_engine(mysql_url: str) -> Iterator[Engine]:
+    engine = build_engine(mysql_url, Settings(_env_file=None), null_pool=True)
+    try:
+        reset_schema(mysql_url, engine)
+        yield engine
+        _assert_only_our_tables(engine)
+        command.downgrade(alembic_config(mysql_url, allow_data_loss=True), "base")
+    finally:
+        engine.dispose()

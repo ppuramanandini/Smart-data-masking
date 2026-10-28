@@ -1,0 +1,22 @@
+# Direct dependencies (exact pins). Regenerate requirements.txt from this file with:
+#   uv pip compile requirements.in --universal --python-version 3.12 --exclude-newer 2026-10-14 -o requirements.txt
+# Releases newer than two weeks before the pin date are excluded on purpose.
+
+# --- Web API ---
+fastapi==0.143.0
+uvicorn==0.54.0
+
+# --- Configuration ---
+pydantic==2.14.1
+pydantic-settings==2.15.0
+python-dotenv==1.2.4
+
+# --- Database (MySQL 8 via PyMySQL; cryptography is required for MySQL 8's caching_sha2_password) ---
+SQLAlchemy==2.1.4
+alembic==1.20.0
+PyMySQL==1.2.3
+cryptography==50.0.2
+
+# --- Tests ---
+pytest==9.1.1
+httpx==0.28.1
