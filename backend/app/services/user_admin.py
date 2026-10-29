@@ -66,7 +66,8 @@ class LastAdministrator(Conflict):
     detail = "This is the last active administrator. Create or activate another administrator first."
 
 
-def _like_escape(text: str) -> str:
+def like_escape(text: str) -> str:
+    """Escape LIKE wildcards so search text matches literally (use with escape="\\")."""
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
@@ -116,7 +117,7 @@ class UserAdminService:
     ) -> tuple[list[dict[str, Any]], bool]:
         query = self._select(self._clock.now())
         if q:
-            pattern = f"%{_like_escape(q.strip().lower())}%"
+            pattern = f"%{like_escape(q.strip().lower())}%"
             query = query.where(or_(U.email.like(pattern, escape="\\"), func.lower(U.full_name).like(pattern, escape="\\")))
         if role is not None:
             query = query.where(R.code == role)

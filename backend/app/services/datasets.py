@@ -33,7 +33,7 @@ from itertools import groupby
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import Connection, Engine, delete, func, insert, select, update
+from sqlalchemy import Connection, Engine, delete, func, insert, or_, select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 
 from app.auth.audit import AuditWriter
@@ -42,10 +42,11 @@ from app.core.config import Settings
 from app.models.banking import Customer
 from app.models.datasets import Dataset, DatasetPiiFinding, DatasetStagingRow
 from app.models.enums import AuditEventType, AuditOutcome, DatasetStatus, PiiScanStatus, ValidationStatus
-from app.models.identity import User
+from app.models.identity import Role, User
 from app.privacy import Principal
 from app.services import csv_import as ci
 from app.services.admin_errors import AdminError, Conflict, NotFound
+from app.services.user_admin import like_escape
 
 log = logging.getLogger("nishjay.datasets")
 
@@ -315,16 +316,50 @@ class DatasetService:
     # ------------------------------------------------------------------ reads
 
     def list(
-        self, *, status: str | None = None, resource: str | None = None, limit: int = 25, offset: int = 0
-    ) -> tuple[list[dict[str, Any]], bool]:
+        self, *, status: str | None = None, resource: str | None = None, search: str | None = None,
+        pii_scan_status: str | None = None, limit: int = 25, offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], bool]:  # fmt: skip
         t = Dataset.__table__.c
         q = select(*_DATASET_COLUMNS).order_by(t.id.desc()).limit(limit + 1).offset(offset)
         if status is not None:
             q = q.where(t.status == status)
         if resource is not None:
             q = q.where(t.resource == resource)
+        if pii_scan_status is not None:
+            q = q.where(t.pii_scan_status == pii_scan_status)
+        if search:
+            pattern = f"%{like_escape(search)}%"  # wildcards in the search text are literal
+            q = q.where(or_(t.display_name.like(pattern, escape="\\"), t.original_filename.like(pattern, escape="\\")))
         with self.engine.connect() as conn:
             rows = [dict(r._mapping) for r in conn.execute(q)]
+        return rows[:limit], len(rows) > limit
+
+    def findings(
+        self, *, resource: str | None = None, dataset_id: int | None = None, category: str | None = None,
+        requires_review: bool | None = None, limit: int = 50, offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], bool]:  # fmt: skip
+        """PII scan summary rows across datasets (newest dataset first). Counts only, never values."""
+        f, t = DatasetPiiFinding.__table__.c, Dataset.__table__.c
+        q = (
+            select(
+                f.dataset_id, t.display_name.label("dataset_name"), t.resource, t.status.label("dataset_status"),
+                t.pii_scan_status, t.pii_scanned_at, f.column_name.label("column"), f.category, f.match_type,
+                f.sensitivity, f.rows_affected, f.occurrences, f.requires_review,
+            )
+            .join(Dataset.__table__, t.id == f.dataset_id)
+            .order_by(f.dataset_id.desc(), f.column_name, f.category, f.match_type)
+            .limit(limit + 1).offset(offset)
+        )  # fmt: skip
+        if resource is not None:
+            q = q.where(t.resource == resource)
+        if dataset_id is not None:
+            q = q.where(f.dataset_id == dataset_id)
+        if category is not None:
+            q = q.where(f.category == category)
+        if requires_review is not None:
+            q = q.where(f.requires_review.is_(requires_review))
+        with self.engine.connect() as conn:
+            rows = [dict(r._mapping) | {"requires_review": bool(r.requires_review)} for r in conn.execute(q)]
         return rows[:limit], len(rows) > limit
 
     def get(self, dataset_id: int) -> dict[str, Any]:
@@ -362,22 +397,37 @@ class DatasetService:
 
 
 def _database_problems(conn: Connection, spec: ci.ImportSpec, rows: Sequence[tuple[int, dict[str, Any]]]) -> list[ci.Problem]:
-    """Foreign keys that do not exist and UNIQUE values that already exist. Bound parameters only."""
-    referenced = {"customers": Customer.__table__.c.id, "users": User.__table__.c.id}
+    """Foreign keys that do not exist, staff references to an inactive or wrong-role user, and UNIQUE values
+    that already exist. Bound parameters only. Runs at upload AND again inside the import transaction."""
     problems: list[ci.Problem] = []
+    u, r = User.__table__.c, Role.__table__.c
     for col in spec.columns.values():
         if col.references is None and not col.unique:
             continue
         values = {n: row[col.name] for n, row in rows if row.get(col.name) is not None}
         if not values:
             continue
-        if col.references is not None:
-            target = referenced[col.references]
-            wanted = sorted({int(v) for v in values.values()})
+        if col.references == "customers":
+            target = Customer.__table__.c.id
             found: set[Any] = set()
-            for chunk in _chunks(wanted, IN_CHUNK):
+            for chunk in _chunks(sorted({int(v) for v in values.values()}), IN_CHUNK):
                 found |= set(conn.execute(select(target).where(target.in_(chunk))).scalars())
             problems += [ci.Problem(n, col.name, "unknown_reference") for n, v in values.items() if int(v) not in found]
+        elif col.references == "users":
+            staff: dict[int, tuple[bool, str]] = {}
+            for chunk in _chunks(sorted({int(v) for v in values.values()}), IN_CHUNK):
+                q = select(u.id, u.is_active, r.code).join(Role.__table__, r.id == u.role_id).where(u.id.in_(chunk))
+                staff |= {row.id: (bool(row.is_active), row.code) for row in conn.execute(q)}
+            for n, v in values.items():
+                found_user = staff.get(int(v))
+                if found_user is None:
+                    problems.append(ci.Problem(n, col.name, "unknown_reference"))
+                elif found_user[1] not in col.staff_roles:
+                    problems.append(ci.Problem(n, col.name, "ineligible_staff_role"))
+                elif not found_user[0]:
+                    problems.append(ci.Problem(n, col.name, "inactive_staff_user"))
+        elif col.references is not None:  # unreachable while specs only reference customers and users
+            problems += [ci.Problem(n, col.name, "unknown_reference") for n in values]
         if col.unique:
             column = spec.table.c[col.name]
             wanted_s = sorted(set(values.values()))

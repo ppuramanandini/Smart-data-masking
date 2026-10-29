@@ -6,6 +6,9 @@ import { ROLES } from './data/roles'
 
 const path = () => screen.getByTestId('path').textContent
 const settled = () => waitFor(() => expect(screen.queryByText('Checking your session…')).not.toBeInTheDocument())
+// F-18 root cause (Stage B Prompt 2): a guard's <Navigate> runs in an effect AFTER the session check finishes, so
+// reading the path synchronously once the check is gone could see the old path for one tick. Assertions on the
+// path therefore wait for it (same expected value, no timing assumption).
 
 // Client-side guards are UX only; the server enforces permissions (see backend tests).
 describe('role-based routing (client-side guards)', () => {
@@ -36,19 +39,19 @@ describe('role-based routing (client-side guards)', () => {
   it('signed-in admin visiting /login is sent to /overview', async () => {
     renderApp('/login', 'admin')
     await settled()
-    expect(path()).toBe('/overview')
+    await waitFor(() => expect(path()).toBe('/overview')) // <Navigate> redirects in an effect after the session check
   })
 
   it.each(ROLES.map((r) => r.id))('%s is kept out of admin pages and lands on /workspace', async (id) => {
     renderApp('/overview', id)
     await settled()
-    expect(path()).toBe('/workspace')
+    await waitFor(() => expect(path()).toBe('/workspace')) // <Navigate> redirects in an effect after the session check
   })
 
   it.each(ROLES.map((r) => r.id))('%s cannot open /agents', async (id) => {
     renderApp('/agents', id)
     await settled()
-    expect(path()).toBe('/workspace')
+    await waitFor(() => expect(path()).toBe('/workspace')) // <Navigate> redirects in an effect after the session check
   })
 
   it('non-admin workspace shows only that role’s nav', async () => {
@@ -91,7 +94,7 @@ describe('known limitation fixed: browser storage cannot grant access', () => {
     renderApp('/overview', 'support')
     sessionStorage.setItem('nishjay.session', 'admin')
     await settled()
-    expect(path()).toBe('/workspace')
+    await waitFor(() => expect(path()).toBe('/workspace')) // <Navigate> redirects in an effect after the session check
   })
 })
 

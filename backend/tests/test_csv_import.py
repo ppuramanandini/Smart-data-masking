@@ -1,6 +1,7 @@
 """CSV validation, controlled column mapping, PII scan aggregation and preview masking (Task 04). No database."""
 
 from datetime import datetime
+from pathlib import Path
 from decimal import Decimal
 
 import pytest
@@ -57,6 +58,27 @@ def test_limits_mirror_every_value_check_constraint():
                 assert (resource, column) in ci._LIMITS, (resource, c.name)
                 checked += 1
     assert checked == 6  # balance, amount, principal, interest rate, term, credit score
+
+
+def test_every_staff_reference_has_an_eligibility_rule():
+    staff = {(r, c.name): c.staff_roles for r, s in ci.IMPORT_SPECS.items() for c in s.columns.values() if c.references == "users"}
+    assert staff == {
+        ("support_tickets", "assigned_to_user_id"): ("support",),
+        ("loans", "officer_user_id"): ("loan",),
+        ("crm_notes", "author_user_id"): ("support",),
+        ("kyc_documents", "verified_by_user_id"): ("admin",),
+    }
+    # The mapping matches the project's synthetic-data definition of these columns (app/seed/synthetic.py).
+    source = (Path(__file__).resolve().parents[1] / "app" / "seed" / "synthetic.py").read_text(encoding="utf-8")
+    for needle in ('"assigned_to_email": rng.choice(by_role[RoleCode.SUPPORT])', '"officer_email": rng.choice(by_role[RoleCode.LOAN])',
+                   '"verified_by_email": rng.choice(by_role[RoleCode.ADMIN])', '"author_email": rng.choice(by_role[RoleCode.SUPPORT])'):  # fmt: skip
+        assert needle in source
+
+
+def test_a_staff_column_without_a_rule_fails_closed(monkeypatch):
+    monkeypatch.setattr(ci, "STAFF_ROLES", {})
+    with pytest.raises(TypeError, match="no staff-role rule"):
+        ci._import_spec(ci.SupportTicket.__table__)
 
 
 def test_foreign_keys_and_unique_columns_come_from_the_model():

@@ -94,6 +94,8 @@ PROBLEM_MESSAGES: dict[str, str] = {
     "duplicate_in_file": "This value must be unique but appears more than once in the file.",
     "already_exists": "This value must be unique and already exists in the database.",
     "unknown_reference": "The referenced record does not exist.",
+    "inactive_staff_user": "The referenced staff account is deactivated. Use an active account or leave the cell empty if allowed.",
+    "ineligible_staff_role": "The referenced staff account does not have the role this column requires (see the import format).",
     "scan_failed": "The personal-data scan could not be completed.",
     "import_failed": "The import could not be completed. Nothing was imported.",
 }
@@ -142,6 +144,8 @@ class ColumnSpec:
     pattern: re.Pattern[str] | None = None
     unique: bool = False
     references: str | None = None  # referenced table (foreign key to its id)
+    staff_roles: tuple[str, ...] = ()  # references users: the referenced user must be ACTIVE and hold one of these
+
 
 
 @dataclass(frozen=True)
@@ -166,6 +170,23 @@ _LIMITS: dict[tuple[str, str], tuple[str | None, str | None, bool]] = {
 }
 _PATTERNS: dict[tuple[str, str], re.Pattern[str]] = {("transactions", "currency"): re.compile(r"^[A-Z]{3}$")}
 
+# Staff references (Stage B, Prompt 2): which ACTIVE users a column may name. Taken from the project's own
+# definition of these columns, the synthetic-data generator (app/seed/synthetic.py), and consistent with the
+# record scopes in app/services/protected_data.py:
+#   * support_tickets.assigned_to_user_id: a support agent (support sees tickets assigned to them);
+#   * loans.officer_user_id: a loan / credit officer (loan officers see loans assigned to them);
+#   * crm_notes.author_user_id: a support agent (the only role that reads CRM notes);
+#   * kyc_documents.verified_by_user_id: an administrator (the generator's reviewer since the 'compliance'
+#     role was retired in migration 0002; the administrator holds kyc_documents:read).
+# NULL stays allowed where the column is nullable (unassigned ticket, loan without officer, unverified KYC,
+# note without a recorded author). Every users foreign key MUST be listed here (enforced below).
+STAFF_ROLES: dict[tuple[str, str], tuple[str, ...]] = {
+    ("support_tickets", "assigned_to_user_id"): ("support",),
+    ("loans", "officer_user_id"): ("loan",),
+    ("crm_notes", "author_user_id"): ("support",),
+    ("kyc_documents", "verified_by_user_id"): ("admin",),
+}
+
 
 def _column_spec(table: Table, column: Any) -> ColumnSpec:
     t = column.type
@@ -183,6 +204,11 @@ def _column_spec(table: Table, column: Any) -> ColumnSpec:
     if column.foreign_keys:
         common["references"] = next(iter(column.foreign_keys)).column.table.name
         common["minimum"] = common["minimum"] if common["minimum"] is not None else Decimal(1)
+        if common["references"] == "users":
+            roles = STAFF_ROLES.get((table.name, column.name))
+            if not roles:  # fail closed: a staff column without an eligibility rule cannot be imported
+                raise TypeError(f"no staff-role rule for {table.name}.{column.name}")
+            common["staff_roles"] = roles
     if isinstance(t, Enum):  # before String: Enum is a String subclass
         return ColumnSpec(kind="enum", choices=tuple(t.enums), **common)
     if isinstance(t, Text):

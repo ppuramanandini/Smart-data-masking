@@ -31,15 +31,18 @@ export const DEFAULT_ACCOUNTS: FakeAccount[] = [
 ]
 
 const PERMS: Record<string, string[]> = {
-  admin: ['agents:view', 'audit:read', 'overview:view', 'session:read', 'sessions:revoke'],
+  admin: ['agents:view', 'audit:read', 'datasets:manage', 'overview:view', 'policies:manage', 'session:read', 'sessions:revoke', 'users:manage'],
   support: ['session:read', 'workspace:view'],
   analyst: ['session:read', 'workspace:view'],
   fraud: ['session:read', 'workspace:view'],
   loan: ['session:read', 'workspace:view'],
 }
 
+/** Extra endpoints (e.g. the fake Admin API). Return undefined to fall through to 404. */
+export type FakeRoute = (req: { method: string; url: URL; body: unknown; rawBody: unknown; headers: Record<string, string>; csrfOk: boolean; role: string | null }) => Response | Promise<Response | undefined> | undefined
+
 export function installFakeApi(
-  options: { accounts?: FakeAccount[]; signedInAs?: RoleId | string; down?: boolean; sessionError?: string } = {},
+  options: { accounts?: FakeAccount[]; signedInAs?: RoleId | string; down?: boolean; sessionError?: string; routes?: FakeRoute } = {},
 ) {
   const accounts = options.accounts ?? DEFAULT_ACCOUNTS
   const state = {
@@ -80,7 +83,12 @@ export function installFakeApi(
     const url = new URL(String(input), 'http://localhost')
     const method = (init.method ?? 'GET').toUpperCase()
     const headers = Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>))
-    const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined
+    let body: Record<string, unknown> | undefined
+    try {
+      body = typeof init.body === 'string' && headers['Content-Type'] === 'application/json' ? JSON.parse(init.body) : undefined
+    } catch {
+      body = undefined
+    }
     state.calls.push({ method, path: url.pathname, headers, body, credentials: init.credentials })
     if (state.down) throw new TypeError('Failed to fetch')
     if (state.serverError) return json(503, { detail: 'The service is not available right now.', code: 'service_unavailable' })
@@ -106,6 +114,11 @@ export function installFakeApi(
       if (state.current && headers['X-CSRF-Token'] !== state.csrf) return json(403, { detail: 'Security check failed.', code: 'csrf_failed' })
       state.current = null
       return new Response(null, { status: 204 })
+    }
+    if (options.routes) {
+      const csrfOk = !['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) || (!!state.current && headers['X-CSRF-Token'] === state.csrf)
+      const r = await options.routes({ method, url, body, rawBody: init.body, headers, csrfOk, role: state.current ? String(state.current.role) : null })
+      if (r) return r
     }
     return json(404, { detail: 'Not Found' })
   })

@@ -61,8 +61,43 @@ def _utc_naive(value: datetime | None) -> datetime | None:
 
 
 class DatasetQuery(_Page):
+    q: str | None = Field(None, min_length=1, max_length=100, description="substring of the display name or file name")
     status: DatasetStatus | None = None
     resource: ImportResource | None = None
+    pii_scan_status: PiiScanStatus | None = None
+
+
+class PiiFindingQuery(_Page):
+    limit: int = Field(50, ge=1, le=200)
+    resource: ImportResource | None = None
+    dataset_id: Id | None = None
+    category: str | None = Field(None, max_length=32, pattern=r"^[a-z_]+$")
+    requires_review: bool | None = None
+
+
+class PiiFindingRowOut(BaseModel):
+    """One scan-summary row with its dataset. Counts and categories only, never matched values."""
+
+    dataset_id: int
+    dataset_name: str
+    resource: str
+    dataset_status: DatasetStatus
+    pii_scan_status: PiiScanStatus
+    pii_scanned_at: datetime | None
+    column: str
+    category: str
+    match_type: str
+    sensitivity: str | None
+    rows_affected: int
+    occurrences: int
+    requires_review: bool
+
+
+class PiiFindingPage(BaseModel):
+    items: list[PiiFindingRowOut]
+    limit: int
+    offset: int
+    has_more: bool
 
 
 class UploadQuery(_Strict):
@@ -172,6 +207,7 @@ class ImportColumnOut(BaseModel):
     references: str | None
     unique: bool
     sensitivity: str | None
+    allowed_roles: list[str] = Field(default_factory=list, description="staff columns: the referenced user must be active with one of these roles")
 
 
 class ImportResourceOut(BaseModel):

@@ -34,6 +34,9 @@ from app.schemas.admin import (
     ImportFormatOut,
     ImportOut,
     ImportResourceOut,
+    PiiFindingPage,
+    PiiFindingQuery,
+    PiiFindingRowOut,
     PreviewOut,
     UploadOut,
     UploadQuery,
@@ -92,7 +95,7 @@ def import_format(
             fs = field_spec(name, c.name)
             cols.append(ImportColumnOut(
                 name=c.name, type=c.kind, required=c.required, max_length=c.max_length, choices=list(c.choices),
-                references=c.references, unique=c.unique,
+                references=c.references, unique=c.unique, allowed_roles=list(c.staff_roles),
                 sensitivity=fs.sensitivity.value if fs is not None and fs.sensitivity is not None else None,
             ))  # fmt: skip
         resources.append(ImportResourceOut(resource=name, columns=cols))
@@ -145,9 +148,25 @@ def list_datasets(
 ) -> DatasetPage:
     """Newest first. PII findings are only in the detail response."""
     items, more = service.list(
-        status=q.status.value if q.status else None, resource=q.resource.value if q.resource else None, limit=q.limit, offset=q.offset
-    )
+        status=q.status.value if q.status else None, resource=q.resource.value if q.resource else None,
+        search=q.q, pii_scan_status=q.pii_scan_status.value if q.pii_scan_status else None, limit=q.limit, offset=q.offset,
+    )  # fmt: skip
     return DatasetPage(items=[DatasetOut.from_row(d) for d in items], limit=q.limit, offset=q.offset, has_more=more)
+
+
+@router.get("/pii-findings", response_model=PiiFindingPage)
+def list_pii_findings(
+    q: Annotated[PiiFindingQuery, Query()],
+    _: SessionContext = Depends(require_permission(MANAGE)),
+    service: DatasetService = Depends(get_datasets),
+) -> PiiFindingPage:
+    """PII scan summaries of all datasets (newest first): dataset, column, category, match type, counts,
+    scan status and time. Pattern-based detection; values are never stored, so none can be returned."""
+    items, more = service.findings(
+        resource=q.resource.value if q.resource else None, dataset_id=q.dataset_id, category=q.category,
+        requires_review=q.requires_review, limit=q.limit, offset=q.offset,
+    )  # fmt: skip
+    return PiiFindingPage(items=[PiiFindingRowOut(**r) for r in items], limit=q.limit, offset=q.offset, has_more=more)
 
 
 @router.get("/datasets/{dataset_id}", response_model=DatasetOut, responses=ERRORS)

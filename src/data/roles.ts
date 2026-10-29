@@ -9,7 +9,9 @@
 export type RoleId = 'admin' | 'support' | 'analyst' | 'fraud' | 'loan'
 
 /** Permission strings issued by the backend (app/auth/permissions.py). */
-export type Permission = 'session:read' | 'overview:view' | 'agents:view' | 'workspace:view' | 'audit:read' | 'sessions:revoke'
+export type Permission =
+  | 'session:read' | 'overview:view' | 'agents:view' | 'workspace:view' | 'audit:read' | 'sessions:revoke'
+  | 'datasets:manage' | 'policies:manage' | 'users:manage' // Task 04: Admin data management
 
 export interface NavItem {
   to: string
@@ -38,6 +40,12 @@ export const ADMIN: RoleDef = {
   home: '/overview',
   nav: [
     { to: '/overview', label: 'Overview', permission: 'overview:view' },
+    { to: '/datasets', label: 'Datasets', permission: 'datasets:manage' },
+    { to: '/pii', label: 'PII Discovery', permission: 'datasets:manage' },
+    { to: '/policies', label: 'Policy Studio', permission: 'policies:manage' },
+    { to: '/users', label: 'Users & Roles', permission: 'users:manage' },
+    { to: '/access', label: 'Access Requests', permission: 'audit:read' },
+    { to: '/audit', label: 'Audit History', permission: 'audit:read' },
     { to: '/agents', label: 'Agent Activity Center', permission: 'agents:view' },
   ],
   modules: [

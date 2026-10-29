@@ -24,7 +24,7 @@ not call the Admin or business-data endpoints yet (wiring the Admin UI is the ne
 Target: Windows 11 · Python 3.12.5 · MySQL Community Server 8.0.40 · Node.js 22.6.0 · npm 10.8.2.
 Task 01C was tested on Linux (MySQL 8.0.46) and then verified on Windows 11 with MySQL 8.0.40. Task 02 was
 tested on Windows 11 with Python 3.12.5, MySQL 8.0.40, Node 22.6.0 and npm 10.8.2: `pytest --require-mysql`
-**581 passed**. Task 03 was tested on the same Windows 11 setup; results are in `PROJECT_STATUS.md` §0.1. Task 04 results are in §0.
+**581 passed**. Task 03 was tested on the same Windows 11 setup; results are in `PROJECT_STATUS.md` §0.2. Task 04 results: Prompt 1 in §0.1, Prompt 2 in §0.
 
 ---
 
@@ -407,9 +407,10 @@ dataset or rule a request refers to) where relevant. A database outage is 503 an
 
 | Method | Path | Result |
 |---|---|---|
-| GET | `/datasets/import-format` | Target tables, importable columns (type, required, length, choices, foreign key, unique, PII class), size and row limits |
+| GET | `/datasets/import-format` | Target tables, importable columns (type, required, length, choices, foreign key, unique, PII class, `allowed_roles` for staff columns), size and row limits |
 | POST | `/datasets?resource=&display_name=[&filename=]` | Body: the raw file, `Content-Type: text/csv` (UTF-8). **201** `{dataset, preview}` when valid; **422** `validation_failed` + `ref_id` + `errors` when not; 409 `duplicate_upload` + `ref_id`; 413; 415 |
-| GET | `/datasets?status=&resource=&limit=&offset=` | Page of datasets, newest first |
+| GET | `/datasets?q=&status=&resource=&pii_scan_status=&limit=&offset=` | Page of datasets, newest first. `q`: display-name or file-name substring (wildcards literal; Prompt 2) |
+| GET | `/pii-findings?resource=&dataset_id=&category=&requires_review=&limit=&offset=` | PII scan summary rows of all datasets with dataset name, status and scan time. Counts only (Prompt 2) |
 | GET | `/datasets/{id}` | Metadata, validation problems, PII scan summary (counts only) |
 | GET | `/datasets/{id}/preview` | First 5 staged rows, masked (409 once imported or discarded) |
 | POST | `/datasets/{id}/import` | `{dataset, replayed}`. Writes every staged row in one transaction; 422 `import_failed` + `errors` rolls back everything |
@@ -426,7 +427,20 @@ dataset or rule a request refers to) where relevant. A database outage is 503 an
   control, zero-width or bidi-override characters (cells are NFC-normalised), line breaks only in
   free-text columns, no leading `=` or `@`, and a leading `+`/`-` only on phone- or number-like text
   (formula injection). UNIQUE columns must be unique in the file (case-insensitive) and not already in
-  the table; foreign keys (`customer_id`, staff ids) must exist. Problems are stored as
+  the table; foreign keys (`customer_id`, staff ids) must exist. **Staff references** (Stage B Prompt 2) must
+  name an **active** user with the column's role, or be empty where the column is nullable:
+
+  | Column | Required role | Source of the rule |
+  |---|---|---|
+  | `support_tickets.assigned_to_user_id` | support | seed generator; support sees tickets assigned to them |
+  | `loans.officer_user_id` | loan | seed generator; loan officers see loans assigned to them |
+  | `crm_notes.author_user_id` | support | seed generator; only support reads CRM notes |
+  | `kyc_documents.verified_by_user_id` | admin | seed generator (since `compliance` was retired in 0002); admin holds `kyc_documents:read` |
+
+  Problems: `unknown_reference`, `ineligible_staff_role`, `inactive_staff_user` (row and column only). The
+  check runs at upload and again inside the import transaction, so a user deactivated or moved to another role
+  in between makes the whole import fail (nothing imported). A users foreign key without a rule in
+  `csv_import.STAFF_ROLES` makes the application refuse to start (fail closed). Problems are stored as
   `{row, column, code}`; the API adds a fixed message. **Cell values are never stored in, or returned by,
   a problem.** The first 50 problems are kept and all of them are counted.
 * **PII scan** (`dataset_pii_findings`): per column, category and match type, the number of rows affected

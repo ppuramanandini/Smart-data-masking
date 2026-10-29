@@ -1,27 +1,68 @@
 import { describe, expect, it } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
-import Overview from './Overview'
-import { ACTIVITY, INCIDENTS, PENDING_APPROVALS, SCHEMA } from '../../data/mock'
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { renderApp } from '../../test/renderApp'
+import { access, fakeAdmin, makeDataset } from '../../test/fakeAdmin'
 
-const metric = (label: string) => screen.getByText(label).parentElement!.querySelector('.metric-value')!.textContent
+// The Overview renders ONLY what the Admin API returns (no bundled mock values). Isolated test: the API is
+// the in-memory fake; persistence and the real numbers are tested against MySQL in backend/tests/mysql.
 
-describe('Admin Overview (values derived from the mock dataset)', () => {
-  it('metric tiles match the shared synthetic data', () => {
-    render(<MemoryRouter><Overview /></MemoryRouter>)
-    const protectedFields = SCHEMA.reduce((a, t) => a + t.protected, 0)
-    const pii = SCHEMA.reduce((a, t) => a + t.pii, 0)
-    expect(metric('Protected fields')).toBe(String(protectedFields))
-    expect(metric('Detected PII')).toBe(String(pii))
-    expect(metric('Queries evaluated')).toBe(ACTIVITY.reduce((a, d) => a + d.queries, 0).toLocaleString('en-IN'))
-    expect(metric('Blocked queries')).toBe(String(ACTIVITY.reduce((a, d) => a + d.blocked, 0)))
-    expect(metric('Open alerts')).toBe(String(INCIDENTS.filter((i) => i.status !== 'Contained').length))
-    expect(metric('Pending approvals')).toBe(String(PENDING_APPROVALS.length))
+const metric = (label: string) => screen.getByText(label, { selector: '.metric-label' }).parentElement!.querySelector('.metric-value')!.textContent
+
+describe('Admin Overview (backend data)', () => {
+  it('shows a loading state, then metrics computed by the API', async () => {
+    const fa = fakeAdmin({
+      datasets: [makeDataset(1, { status: 'imported', imported_rows: 40 }), makeDataset(2, { status: 'rejected' }), makeDataset(3, {})],
+      events: [access(2, 'denied', 'loans'), access(1, 'success')],
+    })
+    renderApp('/overview', 'admin', { routes: fa.route })
+    expect(await screen.findByText(/Loading the overview/)).toBeInTheDocument()
+    await screen.findByText('Datasets', { selector: '.metric-label' })
+    await waitFor(() => expect(metric('Datasets')).toBe('3')) // the tile settles its value in an effect
+    expect(metric('Imported')).toBe('1')
+    expect(metric('Awaiting import')).toBe('1')
+    expect(metric('Rejected / failed')).toBe('1')
+    expect(metric('Access requests')).toBe('2')
+    expect(metric('Denied requests')).toBe('1')
+    expect(screen.getByText(/1 allowed · 0 failed/)).toBeInTheDocument()
+    expect(screen.getByText(/not trained NER/)).toBeInTheDocument()
+    expect(fa.state.requests.map((r) => r.path)).toEqual(expect.arrayContaining(['/overview', '/activity', '/policies']))
   })
 
-  it('lists every incident and pending emergency approval', () => {
-    render(<MemoryRouter><Overview /></MemoryRouter>)
-    for (const i of INCIDENTS) expect(screen.getByText(i.id)).toBeInTheDocument()
-    for (const a of PENDING_APPROVALS) expect(screen.getByText(a.id)).toBeInTheDocument()
+  it('lists unavailable metrics instead of inventing incidents or approvals', async () => {
+    renderApp('/overview', 'admin', { routes: fakeAdmin().route })
+    expect(await screen.findByText('Not available yet')).toBeInTheDocument()
+    expect(screen.getByText('security incidents')).toBeInTheDocument()
+    expect(screen.queryByText('SEC-0412')).toBeNull() // the prototype's mock incident is gone
+    expect(screen.queryByText('EMR-0031')).toBeNull()
+    expect(await screen.findByText(/No active read rules: every role is denied every field/)).toBeInTheDocument()
+  })
+
+  it('shows the database health and recent audit events returned by the backend', async () => {
+    renderApp('/overview', 'admin', { routes: fakeAdmin({ events: [access(7, 'denied')] }).route })
+    const card = (await screen.findByText('System health')).closest('section')!
+    expect(within(card).getByText(/revision 0005/)).toBeInTheDocument()
+    const recent = screen.getByText('Recent audit events').closest('section')!
+    expect(within(recent).getByText('data_access')).toBeInTheDocument()
+  })
+
+  it('shows a safe error with retry when the service is unavailable, then recovers', async () => {
+    const fa = fakeAdmin()
+    fa.state.failNext = { status: 503, code: 'service_unavailable', detail: 'The service is not available right now.', path: '/overview' }
+    renderApp('/overview', 'admin', { routes: fa.route })
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('The service is not available right now.')
+    expect(alert).toHaveTextContent('Nothing was changed')
+    await userEvent.click(within(alert).getByRole('button', { name: /Try again/ }))
+    await waitFor(() => expect(screen.getByText('Datasets', { selector: '.metric-label' })).toBeInTheDocument())
+  })
+
+  it('refresh asks the server again', async () => {
+    const fa = fakeAdmin()
+    renderApp('/overview', 'admin', { routes: fa.route })
+    await screen.findByText('Datasets', { selector: '.metric-label' })
+    const before = fa.state.requests.filter((r) => r.path === '/overview').length
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(fa.state.requests.filter((r) => r.path === '/overview').length).toBe(before + 1))
   })
 })

@@ -411,3 +411,43 @@ def test_import_format_describes_the_controlled_mapping(env):
     assert "id" not in by_name["customers"] and by_name["customers"]["card_number"]["sensitivity"] == "high"
     assert by_name["transactions"]["customer_id"]["references"] == "customers"
     assert by_name["customers"]["segment"]["choices"] == ["retail", "premium", "sme"]
+
+
+# ======================================================================== Prompt 2: search and PII findings list
+
+
+def test_dataset_search_is_literal_and_combines_with_filters(env):
+    admin = env.login()
+    env.upload(admin, "customers", customers_csv(1), name="October_customers 100%", filename="oct.csv")
+    env.upload(admin, "customers", customers_csv(1, start=20), name="November", filename="nov.csv")
+    names = lambda **p: [d["display_name"] for d in admin.get(f"{ADMIN}/datasets", params=p).json()["items"]]  # noqa: E731
+    assert names(q="octo") == ["October_customers 100%"]
+    assert names(q="nov.csv") == ["November"]  # file name too
+    assert names(q="%") == ["October_customers 100%"]  # wildcards match literally
+    assert names(q="_c") == ["October_customers 100%"]
+    assert names(q="octo", status="imported") == []
+    assert names(pii_scan_status="completed") == ["November", "October_customers 100%"]
+    assert admin.get(f"{ADMIN}/datasets", params={"q": "x" * 101}).status_code == 422
+
+
+def test_pii_findings_list_across_datasets_with_filters_and_no_values(env):
+    admin = env.login()
+    first = env.upload(admin, "customers", customers_csv(2)).json()["dataset"]["id"]
+    page = admin.get(f"{ADMIN}/pii-findings").json()
+    assert page["items"] and all(f["dataset_id"] == first for f in page["items"])
+    email = next(f for f in page["items"] if (f["column"], f["category"]) == ("email", "email"))
+    assert email["rows_affected"] == 2 and email["dataset_name"] == "Test upload" and email["pii_scan_status"] == "completed"
+    assert email["dataset_status"] == "validated" and email["pii_scanned_at"]
+    no_raw(repr(page))
+    assert [f["category"] for f in admin.get(f"{ADMIN}/pii-findings", params={"category": "email"}).json()["items"]] == ["email"]
+    assert admin.get(f"{ADMIN}/pii-findings", params={"resource": "loans"}).json()["items"] == []
+    assert admin.get(f"{ADMIN}/pii-findings", params={"requires_review": "true"}).json()["items"] == []
+    one = admin.get(f"{ADMIN}/pii-findings", params={"limit": 1}).json()
+    assert len(one["items"]) == 1 and one["has_more"] is True
+    for bad in ({"category": "Email; DROP"}, {"limit": 0}, {"dataset_id": 0}, {"value": "x"}):
+        assert admin.get(f"{ADMIN}/pii-findings", params=bad).status_code == 422
+
+
+@pytest.mark.parametrize("role", NON_ADMIN)
+def test_pii_findings_are_admin_only(env, role):
+    assert env.login(role).get(f"{ADMIN}/pii-findings").status_code == 403

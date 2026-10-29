@@ -286,7 +286,7 @@ def test_inventory_detects_a_planted_unprotected_route():
 def test_admin_routes_require_admin_only_permissions():
     app = create_app(test_settings())
     admin_routes = [r for r in all_api_routes(app) if r.path.startswith("/api/v1/admin/")]
-    assert len(admin_routes) == 24  # Task 01C: 2; Task 04: users, datasets, policies, monitoring
+    assert len(admin_routes) == 25  # Task 01C: 2; Task 04: users, datasets, policies, monitoring; +pii-findings (Prompt 2)
     for route in admin_routes:
         if True:
             perms = {getattr(c, "required_permission", None) for c in _dependency_calls(route.dependant)} - {None}

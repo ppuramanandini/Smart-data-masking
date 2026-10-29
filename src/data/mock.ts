@@ -15,31 +15,9 @@ export const CUSTOMERS: Customer[] = [
   { id: 'CUS-1007-T', name: 'Imran Sheikh', phone: '+91 96543 21098', email: 'imran.sheikh@example.test', account: '7234567896', card: '4111000011112222', balance: 305600, segment: 'SME', risk: 'High' },
 ]
 
-export const SCHEMA = [
-  { table: 'customers', columns: 14, pii: 7, protected: 7 },
-  { table: 'transactions', columns: 11, pii: 4, protected: 4 },
-  { table: 'support_tickets', columns: 9, pii: 3, protected: 3 },
-  { table: 'loans', columns: 13, pii: 5, protected: 4 },
-  { table: 'kyc_documents', columns: 10, pii: 6, protected: 5 },
-  { table: 'crm_notes', columns: 6, pii: 2, protected: 2 },
-]
-
-export const ACTIVITY = [
-  { day: '14 Oct', queries: 212, blocked: 3 },
-  { day: '15 Oct', queries: 238, blocked: 4 },
-  { day: '16 Oct', queries: 224, blocked: 2 },
-  { day: '17 Oct', queries: 261, blocked: 5 },
-  { day: '18 Oct', queries: 198, blocked: 2 },
-  { day: '19 Oct', queries: 121, blocked: 1 },
-  { day: '20 Oct', queries: 104, blocked: 1 },
-  { day: '21 Oct', queries: 247, blocked: 4 },
-  { day: '22 Oct', queries: 272, blocked: 6 },
-  { day: '23 Oct', queries: 255, blocked: 5 },
-  { day: '24 Oct', queries: 283, blocked: 9 },
-  { day: '25 Oct', queries: 244, blocked: 4 },
-  { day: '26 Oct', queries: 132, blocked: 2 },
-  { day: '27 Oct', queries: 176, blocked: 5 },
-]
+// Task 04 (Stage B Prompt 2): the Admin Overview's mock SCHEMA, ACTIVITY and ACTIVE_POLICIES were removed;
+// it now reads /api/v1/admin. INCIDENTS and PENDING_APPROVALS below remain only as decorative samples on
+// the login hero (shown before sign-in; the page says "Synthetic data only · Demo environment"). No Admin page uses them.
 
 export type Severity = 'Critical' | 'High' | 'Medium' | 'Low'
 
@@ -64,5 +42,3 @@ export const PENDING_APPROVALS = [
   { id: 'EMR-0031', requester: 'Support Agent · S. Rao', scope: 'CUS-1003 · phone, email', reason: 'Customer identity dispute (ticket TKT-2207)', approvals: 1 },
   { id: 'EMR-0032', requester: 'Fraud Investigator · P. Das', scope: 'CUS-1007 · account no.', reason: 'Chargeback evidence for case INV-0148', approvals: 0 },
 ]
-
-export const ACTIVE_POLICIES = 14

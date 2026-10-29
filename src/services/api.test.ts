@@ -56,4 +56,31 @@ describe('API client', () => {
     off()
     expect(seen).toEqual(['session_expired'])
   })
+
+  it('encodes query parameters and skips empty ones', async () => {
+    const f = respond(200, [])
+    vi.stubGlobal('fetch', f)
+    await api('/admin/audit-events', { query: { outcome: 'denied', q: 'a&b=c', role: '', before_id: undefined, limit: 50 } })
+    expect((f.mock.calls[0] as unknown as [string])[0]).toBe('/api/v1/admin/audit-events?outcome=denied&q=a%26b%3Dc&limit=50')
+  })
+
+  it('sends a raw CSV body with its content type and the CSRF token', async () => {
+    const f = respond(201, { ok: true })
+    vi.stubGlobal('fetch', f)
+    setCsrfToken('tok-9')
+    const csv = ['a,b', '1,2', ''].join('\r\n')
+    await api('/admin/datasets', { method: 'POST', raw: csv, contentType: 'text/csv' })
+    const init = (f.mock.calls[0] as unknown as [string, RequestInit])[1]
+    expect(init.body).toBe(csv)
+    expect((init.headers as Record<string, string>)['Content-Type']).toBe('text/csv')
+    expect((init.headers as Record<string, string>)['X-CSRF-Token']).toBe('tok-9')
+  })
+
+  it('keeps the safe error details of Admin API responses', async () => {
+    vi.stubGlobal('fetch', respond(422, { detail: 'Rejected.', code: 'validation_failed', ref_id: 7, error_count: 3, errors: [{ row: 2, column: 'segment', code: 'invalid_choice' }] }))
+    const err = (await api('/admin/datasets', { method: 'POST', raw: 'x' }).catch((e) => e)) as ApiError
+    expect(err.details).toEqual({ refId: 7, errorCount: 3, errors: [{ row: 2, column: 'segment', code: 'invalid_choice' }] })
+    vi.stubGlobal('fetch', respond(409, { detail: 'Conflict.', code: 'policy_conflict', ref_id: 'x' }))
+    expect(((await api('/x').catch((e) => e)) as ApiError).details.refId).toBeUndefined() // only numbers are trusted
+  })
 })

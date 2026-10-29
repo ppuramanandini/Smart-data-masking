@@ -6,6 +6,11 @@ import Shell from './components/Shell'
 import ShieldMark from './components/ShieldMark'
 import Login from './pages/Login'
 import Overview from './pages/admin/Overview'
+import Datasets from './pages/admin/Datasets'
+import PiiDiscovery from './pages/admin/PiiDiscovery'
+import Policies from './pages/admin/Policies'
+import Users from './pages/admin/Users'
+import { AccessRequests, AuditHistory } from './pages/admin/EventLog'
 import AgentCenter from './pages/agent/AgentCenter'
 import RoleHome from './pages/RoleHome'
 
@@ -43,6 +48,12 @@ export default function App() {
       <Route path="/login" element={<LoginRoute />} />
       <Route element={<Guard><Shell /></Guard>}>
         <Route path="/overview" element={<Guard need="overview:view"><Overview /></Guard>} />
+        <Route path="/datasets" element={<Guard need="datasets:manage"><Datasets /></Guard>} />
+        <Route path="/pii" element={<Guard need="datasets:manage"><PiiDiscovery /></Guard>} />
+        <Route path="/policies" element={<Guard need="policies:manage"><Policies /></Guard>} />
+        <Route path="/users" element={<Guard need="users:manage"><Users /></Guard>} />
+        <Route path="/access" element={<Guard need="audit:read"><AccessRequests /></Guard>} />
+        <Route path="/audit" element={<Guard need="audit:read"><AuditHistory /></Guard>} />
         <Route path="/agents" element={<Guard need="agents:view"><AgentCenter /></Guard>} />
         <Route path="/workspace" element={<Guard need="workspace:view"><RoleHome /></Guard>} />
       </Route>

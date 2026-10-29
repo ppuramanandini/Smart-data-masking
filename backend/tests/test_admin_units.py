@@ -15,7 +15,8 @@ from app.schemas.admin import AuditQuery, PolicyCreate, PolicyUpdate, UploadQuer
 from app.services.admin_errors import InvalidInput
 from app.services.monitoring import UNAVAILABLE, expected_revision
 from app.services.policy_admin import InvalidPolicy, _check_description, _validate, role_reaches
-from app.services.user_admin import _clean_name, _like_escape
+from app.services.user_admin import _clean_name
+from app.services.user_admin import like_escape as _like_escape
 from tests.conftest import HEAD_REVISION, test_settings
 from tests.test_auth_units import _dependency_calls, all_api_routes
 

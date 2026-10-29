@@ -1,6 +1,6 @@
 # NISHJAY — Project Status
 
-_Last updated: 2026-10-29 · Task 04 / Stage B Prompt 1 (Admin backend foundation), on top of Task 03 (privacy protection services), Task 02 (privacy engine) and Task 01C (authentication & authorization)_
+_Last updated: 2026-10-30 · Task 04 / Stage B Prompt 2 (Admin dashboard integration) on Prompt 1 (Admin backend foundation), on top of Task 03 (privacy protection services), Task 02 (privacy engine) and Task 01C (authentication & authorization)_
 
 | Part | State |
 |---|---|
@@ -8,19 +8,80 @@ _Last updated: 2026-10-29 · Task 04 / Stage B Prompt 1 (Admin backend foundatio
 | Authorization | **Server-enforced** for every protected API endpoint, from the role stored for the session's user. Five approved roles: admin, support, analyst, fraud, loan. |
 | CSRF | Per-session token in the `X-CSRF-Token` header on state-changing requests, plus Origin checks. |
 | Audit | `audit_events` table: logins, failures, rate limiting, logout, expiry, invalid sessions, revocations, denials, CSRF/Origin rejections, CLI account changes, (Task 02) `data_access` decisions of the privacy engine, and (Task 04) dataset uploads/imports/discards, policy changes and admin account changes. **Append-only in application code only (not tamper-proof).** |
-| Admin API | **Real, backend only** (Task 04): dataset registry with two-phase CSV upload → PII scan → import; policy, user, overview, activity, health, access-request and audit APIs under `/api/v1/admin`. See §0. **The Admin UI does not call it yet** (Stage B Prompt 2). |
-| Privacy engine | **Real, tested, and used by every business-data endpoint** (Tasks 02–03). Backend, role-aware, field-level, default-deny decisions and deterministic masking; rules in MySQL `privacy_policy_rules` (**empty by default = deny everything**). See §0.1 and §0.2; administered through the Admin API since Task 04 (§0). |
+| Admin API + dashboard | **Real and integrated** (Task 04): dataset registry with two-phase CSV upload → PII scan → import (staff references role-checked); policy, user, overview, activity, health, PII-findings, access-request and audit APIs under `/api/v1/admin`, **used by every Admin page** (§0, §0.1). |
+| Privacy engine | **Real, tested, and used by every business-data endpoint** (Tasks 02–03). Backend, role-aware, field-level, default-deny decisions and deterministic masking; rules in MySQL `privacy_policy_rules` (**empty by default = deny everything**). See §0.2 and §0.3; administered through the Admin API and Policy Studio since Task 04 (§0, §0.1). |
 | Business-data API | **Real, read-only** (Task 03): `GET /api/v1/{customers,transactions,support-tickets,loans,kyc-documents,crm-notes}[/{id}]`. Every response goes through the protected-data service. With no policy rules every request returns 403. |
 | Frontend | Same design. Login, session restore, logout and expiry go through the API. No passwords or session data in browser storage. Route guards are UX only. |
-| Dashboards / data | **Unchanged and still synthetic.** Admin Overview, Agent Activity Center and Workspace render bundled mock data and browser-side masking. **No page calls the new data endpoints yet.** The API is protected; the UI is not yet connected to it. |
+| Dashboards / data | **Admin pages: real backend data** (Overview, Datasets, PII Discovery, Policy Studio, Users & Roles, Access Requests, Audit History). **Still synthetic:** the Agent Activity Center, the AI assistant, the login hero samples and the non-admin role workspaces (bundled mock data and browser-side masking). |
 
 > Authentication decides *who* the caller is. Dataset permissions decide *which endpoints* they may call, and the
 > record scope decides *which rows*. The privacy engine decides *which fields, in what form*. The masking shown in the
-> UI is still a browser-side display of bundled synthetic records (see S-4).
+> non-admin workspaces is still a browser-side display of bundled synthetic records (see S-4).
 
 ---
 
-## 0. Task 04 (Stage B, Prompt 1) — Admin backend foundation
+## 0. Task 04 (Stage B, Prompt 2) — Admin dashboard integration
+
+### Verification (Windows 11, Python 3.12.5, MySQL 8.0.40, Node 22.6.0, npm 10.8.2)
+
+| Check | Result |
+|---|---|
+| Baseline at `a9daa2d` (Prompt 1 commit) | backend `pytest --require-mysql` **1007 passed**. Frontend: Prompt 1's final run at the same commit (71/71, typecheck, build) |
+| Development DB backup | `D:\nishjay-task01C-auth-foundation\backups\nishjay_dev_rev0004_20261029_231457.sql` (29,134 bytes, `mysqldump --single-transaction`, all 13 tables, revision 0004, "Dump completed" marker). **Restore verified** into the disposable `nishjay_test`: identical row counts. The `0004 → 0005` upgrade was **rehearsed on that copy**: all rows kept, `alembic check` no drift |
+| `nishjay_dev` migration | `0004 → 0005 (head)` with the normal Alembic config; `alembic check`: no drift. Before → after: users 1 → 1, roles 5 → 5, sessions 6 → 6, login attempts 8 → 8, audit events 15 → 15, business tables 0 → 0, policy rules 0 → 0; three new empty tables. Never reset, dropped or downgraded |
+| Backend `pytest --require-mysql` (final; no backend file changed afterwards) | **1026 passed**, 0 failed, 0 skipped (1007 + 19 new) |
+| Frontend `npm test` (final) | **101/101** on three consecutive full runs (71 before + 30 new; the old mock-value Overview test replaced) |
+| `npm run typecheck` · `npm run build` | Pass · pass (existing >500 kB chunk warning only) |
+| Live e2e (`npm run test:e2e`): the frontend API client → Vite dev proxy → FastAPI (`uvicorn app.main:create_app --factory --reload`, `APP_ENV=test`) → MySQL `nishjay_test` | **8/8**, twice (fresh database, then a re-run on the same data) |
+| Alembic | dev and test at `0005 (head)`; `alembic check` no drift on both |
+| `git diff --check`; secret and forbidden-file scan of the diff and of `dist/` | Clean (only `<placeholder>` text in the docs) |
+
+**Incident during the live check (disclosed):** the first e2e attempt reached a developer backend that was already
+running on port 8000 against `nishjay_dev` (the e2e uvicorn had correctly refused to start because of the
+DATABASE_URL/TEST_DATABASE_URL cross-check). It wrote **one** `login_failed` audit row (`unknown_account`, id 16) and
+one `login_attempts` row to `nishjay_dev`, nothing else. They were left in place (the audit log is append-only). The
+harness now uses its own port (8010), refuses to start if that port is busy, runs with `APP_ENV=test`, and the e2e test
+refuses to run unless the backend reports `environment: test`. Later dev rows (ids 17–19, 18:52–18:53 UTC; one new
+session) are the dev administrator's own sign-ins through that server, not the e2e run.
+
+### What changed
+
+| Area | Where |
+|---|---|
+| **Staff-reference validation** (mandatory fix): assignee → support, CRM author → support, loan officer → loan, KYC verifier → admin; the user must be active; empty allowed where the column is nullable; checked at upload and again inside the import transaction; a users FK without a rule fails closed at startup. Mapping taken from `app/seed/synthetic.py` and the record scopes | `app/services/csv_import.py` (`STAFF_ROLES`), `app/services/datasets.py` |
+| New endpoint `GET /admin/pii-findings`; dataset list `q` (literal search) and `pii_scan_status` filters; `allowed_roles` in the import format | `admin_datasets.py`, `schemas/admin.py` |
+| API client: query strings, raw CSV bodies, safe error `details` | `src/services/api.ts` |
+| Typed Admin client, data hook, shared Admin UI kit | `src/services/admin.ts`, `src/services/useApi.ts`, `src/components/admin.tsx` |
+| Pages: Overview (rewritten on real data), Datasets, PII Discovery, Policy Studio, Users & Roles, Access Requests, Audit History | `src/pages/admin/*` |
+| Navigation and guards for the new pages; admin bell shows real denied/failed events; admin search covers pages only; sidebar health from `/admin/health` | `src/data/roles.ts`, `src/App.tsx`, `src/components/Shell.tsx` |
+| Removed the Overview's mock `SCHEMA`, `ACTIVITY`, `ACTIVE_POLICIES` | `src/data/mock.ts` |
+| Styles: additive block only (no existing rule changed) | `src/styles/global.css` |
+| Tests: staff references (11 MySQL + 2 unit), search and findings (6 MySQL), Admin pages (24) and Overview (5) against an in-memory Admin API fake, API client (3), live e2e (8) | `backend/tests/...`, `src/pages/admin/*.test.tsx`, `src/test/fakeAdmin.ts`, `src/e2e/admin.e2e.ts`, `backend/scripts/e2e_server.py` |
+
+**F-18 root cause found and fixed** (pre-existing flaky routing test): a guard's `<Navigate>` redirects in an effect
+after the session check, and the test read the path synchronously once the check was gone. Measured: 1/10 runs failing
+at `a9daa2d`, 4/10 with this task's Shell changes, and after the fix (same expected path, awaited) 12/12 isolated runs
+and 3/3 full-suite runs pass. Test intent unchanged.
+
+### Test expectation updates (intentional)
+
+`src/pages/admin/Overview.test.tsx` asserted the removed mock values; it now asserts the API's values. Admin route
+count 24 → 25 (`GET /pii-findings`). Admin permissions added to the frontend test fake. No test was removed or skipped.
+
+### Limitations (real)
+
+* The Agent Activity Center, the AI assistant and the non-admin workspaces remain simulated. Security alerts,
+  incidents, emergency-unmask approvals and exports have no backend and are shown as unavailable.
+* The Admin pages are covered by component tests (fake API), and the live e2e drives the real API with the frontend's
+  own client through the Vite proxy. **No browser automation** (e.g. Playwright) was run, so rendering against the
+  live server was not machine-checked in a real browser.
+* The administrator cannot read customer ids without a policy rule (by design), so `customer_id` values for CSVs must
+  be known from elsewhere.
+* Everything in §0.1 Limitations still applies except the staff-reference item.
+
+---
+
+## 0.1 Task 04 (Stage B, Prompt 1) — Admin backend foundation
 
 ### Verification (Windows 11, Python 3.12.5, MySQL 8.0.40, Node 22.6.0, npm 10.8.2)
 
@@ -30,7 +91,7 @@ _Last updated: 2026-10-29 · Task 04 / Stage B Prompt 1 (Admin backend foundatio
 | Backend `pytest --require-mysql` after Task 04 | **1007 passed**, 0 failed, 0 skipped (788 existing + 219 new: 99 unit, 120 MySQL), 8 min 51 s |
 | Unit suite only | **702 passed** (603 existing + 99 new) |
 | Migration 0005 on the `_test` DB: upgrade, `alembic check` (no drift), guarded downgrade, `allow_data_loss` downgrade, re-upgrade, upgrade from 0004 keeping rows | Pass |
-| Development DB `nishjay_dev` | **Left at 0004 and not touched** (no reset, downgrade or upgrade). Upgrading it to 0005 is additive; back up first (backend README §4), then `python -m alembic upgrade head` |
+| Development DB `nishjay_dev` | Left at 0004 during Prompt 1; **upgraded to 0005 in Prompt 2** after a verified backup (§0) |
 | Frontend (no frontend file changed) | `npm test` **71/71**, `npm run typecheck` and `npm run build` pass (existing >500 kB chunk warning only) |
 | Independent security review of the diff | 3 medium, 7 low findings. Fixed: import-failure write racing a completed import (re-lock + status guard), preview showing classified text only pattern-sanitised (now fully masked), incomplete formula-injection rule (`+`/`-` prefixes), dedupe defeated by re-encoding (now a digest of the parsed rows), raw `IntegrityError` text reaching logs, zero-width/lookalike characters in cells, names and staff emails, `import_attempts` overflow. Regression tests added for each. Remaining low items are listed under Limitations |
 
@@ -64,8 +125,8 @@ was removed or skipped.
 ### Limitations (real)
 
 * **Staging rows hold plaintext personal data** until import or discard, with no automatic expiry (no TTL job yet).
-* **Imports may set staff references** (`assigned_to_user_id`, `author_user_id`, `verified_by_user_id`, `officer_user_id`)
-  to any existing user; existence is checked, the referenced user's role is not.
+* ~~Imports may set staff references to any existing user~~ **Resolved in Prompt 2** (§0): the referenced user must be
+  active and hold the column's role.
 * Uniqueness is pre-checked case-insensitively; MySQL's `utf8mb4_0900_ai_ci` also ignores accents, so an accent-only
   duplicate is caught by the INSERT and reported as a generic `import_failed` (nothing imported).
 * PII detection is the deterministic pattern baseline (not NER): names and addresses in free text are not found.
@@ -79,7 +140,7 @@ was removed or skipped.
 
 ---
 
-## 0.1 Task 03 — Privacy protection services
+## 0.2 Task 03 — Privacy protection services
 
 ### Verification (Windows 11, Python 3.12.5, MySQL 8.0.40, Node 22.6.0, npm 10.8.2)
 
@@ -162,7 +223,7 @@ No test was deleted, skipped or weakened.
 
 ---
 
-## 0.2 Task 02 — Deterministic privacy engine
+## 0.3 Task 02 — Deterministic privacy engine
 
 ### Verification (Windows 11, Python 3.12.5, MySQL 8.0.40, Node 22.6.0, npm 10.8.2)
 
@@ -322,7 +383,7 @@ if the new tables hold data unless `-x allow_data_loss=true` is given.
 | POST | `/api/v1/auth/logout` | session + CSRF (cookie simply cleared if no valid session) |
 | GET | `/api/v1/admin/audit-events` | `audit:read` (admin) |
 | POST | `/api/v1/admin/users/{id}/revoke-sessions` | `sessions:revoke` (admin) + CSRF |
-| GET | `/api/v1/{customers,transactions,support-tickets,loans,kyc-documents,crm-notes}[/{id}]` | `<resource>:read` + record scope + field policy (Task 03, §0.1) |
+| GET | `/api/v1/{customers,transactions,support-tickets,loans,kyc-documents,crm-notes}[/{id}]` | `<resource>:read` + record scope + field policy (Task 03, §0.2) |
 
 Admin: `session:read`, `overview:view`, `agents:view`, `audit:read`, `sessions:revoke`, `customers:read`, `kyc_documents:read`.
 Support: `session:read`, `workspace:view`, `customers:read`, `transactions:read`, `support_tickets:read`, `crm_notes:read`.
