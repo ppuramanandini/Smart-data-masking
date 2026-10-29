@@ -1,14 +1,15 @@
 # NISHJAY — Project Status
 
-_Last updated: 2026-10-29 · Task 03 (privacy protection services), on top of Task 02 (privacy engine) and Task 01C (authentication & authorization)_
+_Last updated: 2026-10-29 · Task 04 / Stage B Prompt 1 (Admin backend foundation), on top of Task 03 (privacy protection services), Task 02 (privacy engine) and Task 01C (authentication & authorization)_
 
 | Part | State |
 |---|---|
 | Authentication | **Real.** Argon2id passwords; opaque server-side sessions in HttpOnly, SameSite=Strict cookies; idle (30 min) and absolute (8 h) expiry; logout invalidates server-side; failed-login rate limiting; generic errors. |
 | Authorization | **Server-enforced** for every protected API endpoint, from the role stored for the session's user. Five approved roles: admin, support, analyst, fraud, loan. |
 | CSRF | Per-session token in the `X-CSRF-Token` header on state-changing requests, plus Origin checks. |
-| Audit | `audit_events` table: logins, failures, rate limiting, logout, expiry, invalid sessions, revocations, denials, CSRF/Origin rejections, CLI account changes, and (Task 02) `data_access` decisions of the privacy engine. **Append-only in application code only (not tamper-proof).** |
-| Privacy engine | **Real, tested, and used by every business-data endpoint** (Tasks 02–03). Backend, role-aware, field-level, default-deny decisions and deterministic masking; rules in MySQL `privacy_policy_rules` (**empty by default = deny everything**). See §0 and §0.1. |
+| Audit | `audit_events` table: logins, failures, rate limiting, logout, expiry, invalid sessions, revocations, denials, CSRF/Origin rejections, CLI account changes, (Task 02) `data_access` decisions of the privacy engine, and (Task 04) dataset uploads/imports/discards, policy changes and admin account changes. **Append-only in application code only (not tamper-proof).** |
+| Admin API | **Real, backend only** (Task 04): dataset registry with two-phase CSV upload → PII scan → import; policy, user, overview, activity, health, access-request and audit APIs under `/api/v1/admin`. See §0. **The Admin UI does not call it yet** (Stage B Prompt 2). |
+| Privacy engine | **Real, tested, and used by every business-data endpoint** (Tasks 02–03). Backend, role-aware, field-level, default-deny decisions and deterministic masking; rules in MySQL `privacy_policy_rules` (**empty by default = deny everything**). See §0.1 and §0.2; administered through the Admin API since Task 04 (§0). |
 | Business-data API | **Real, read-only** (Task 03): `GET /api/v1/{customers,transactions,support-tickets,loans,kyc-documents,crm-notes}[/{id}]`. Every response goes through the protected-data service. With no policy rules every request returns 403. |
 | Frontend | Same design. Login, session restore, logout and expiry go through the API. No passwords or session data in browser storage. Route guards are UX only. |
 | Dashboards / data | **Unchanged and still synthetic.** Admin Overview, Agent Activity Center and Workspace render bundled mock data and browser-side masking. **No page calls the new data endpoints yet.** The API is protected; the UI is not yet connected to it. |
@@ -19,7 +20,66 @@ _Last updated: 2026-10-29 · Task 03 (privacy protection services), on top of Ta
 
 ---
 
-## 0. Task 03 — Privacy protection services
+## 0. Task 04 (Stage B, Prompt 1) — Admin backend foundation
+
+### Verification (Windows 11, Python 3.12.5, MySQL 8.0.40, Node 22.6.0, npm 10.8.2)
+
+| Check | Result |
+|---|---|
+| Baseline before Task 04 (`e27ed1c` + the uncommitted Task 03 test-reset fix, committed first as `63e0f86`) | backend `pytest --require-mysql` **788 passed**. Dev DB `nishjay_dev` at **0004 (head)**, `alembic check`: no drift. Frontend `npm test` 71/71, typecheck and build pass |
+| Backend `pytest --require-mysql` after Task 04 | **1007 passed**, 0 failed, 0 skipped (788 existing + 219 new: 99 unit, 120 MySQL), 8 min 51 s |
+| Unit suite only | **702 passed** (603 existing + 99 new) |
+| Migration 0005 on the `_test` DB: upgrade, `alembic check` (no drift), guarded downgrade, `allow_data_loss` downgrade, re-upgrade, upgrade from 0004 keeping rows | Pass |
+| Development DB `nishjay_dev` | **Left at 0004 and not touched** (no reset, downgrade or upgrade). Upgrading it to 0005 is additive; back up first (backend README §4), then `python -m alembic upgrade head` |
+| Frontend (no frontend file changed) | `npm test` **71/71**, `npm run typecheck` and `npm run build` pass (existing >500 kB chunk warning only) |
+| Independent security review of the diff | 3 medium, 7 low findings. Fixed: import-failure write racing a completed import (re-lock + status guard), preview showing classified text only pattern-sanitised (now fully masked), incomplete formula-injection rule (`+`/`-` prefixes), dedupe defeated by re-encoding (now a digest of the parsed rows), raw `IntegrityError` text reaching logs, zero-width/lookalike characters in cells, names and staff emails, `import_attempts` overflow. Regression tests added for each. Remaining low items are listed under Limitations |
+
+### What it is
+
+| Piece | Where |
+|---|---|
+| Dataset registry (`datasets`, `dataset_pii_findings`, `dataset_staging_rows`), migration **0005** | `app/models/datasets.py`, `alembic/versions/20261029_0005_dataset_registry.py` |
+| CSV validation, controlled column mapping (six business tables only, derived from the models + CHECK mirror), PII scan aggregation, preview masking (pure) | `app/services/csv_import.py` |
+| Two-phase upload → import, dedupe, retry, rollback, discard | `app/services/datasets.py`, routes `app/api/routes/admin_datasets.py` |
+| Policy administration (reuses `parse_rule`, catalog, record scopes; no delete; effective without restart) | `app/services/policy_admin.py`, routes `admin_policies.py` |
+| Staff accounts (reuses `Passwords`, roles table, session revocation; self/last-admin protection) | `app/services/user_admin.py`, routes in `admin.py` |
+| Overview, activity, health, access requests, filtered audit events (persisted data only; `unavailable` list) | `app/services/monitoring.py`, routes `admin_monitoring.py`, `admin.py` |
+| New permissions `datasets:manage`, `policies:manage`, `users:manage` (admin only); `overview:view` now backs real APIs | `app/auth/permissions.py` |
+| `AuditWriter.record_in`: admin changes and their audit row commit in one transaction (fail closed) | `app/auth/audit.py` |
+| Safe 422 bodies (no echoed input) extended to `/api/v1/admin`; `ApiError.extra` for `errors` / `ref_id` | `app/main.py`, `app/core/errors.py` |
+| Settings `DATASET_MAX_UPLOAD_BYTES` (2 MiB), `DATASET_MAX_ROWS` (5000) | `app/core/config.py`, `.env.example` |
+
+API contract: backend README, [Admin backend](backend/README.md#admin-backend-task-04). OpenAPI at `/docs` lists all 24 admin
+operations. **Integration point for the Admin UI (Prompt 2):** `GET /api/v1/admin/overview` and `/activity` replace
+`SCHEMA`, `ACTIVITY` and `ACTIVE_POLICIES` in `src/data/mock.ts`; `INCIDENTS` and `PENDING_APPROVALS` have no backend
+and are reported in `overview.unavailable`.
+
+### Test expectation updates (intentional)
+
+Head revision `0004` → `0005` (`test_models_and_migrations`, `test_mysql_schema`, `test_mysql_privacy`, `test_mysql_reset`
+via `HEAD_REVISION`), table inventories (+3 tables), CHECK counts 28 → 33 and FKs 13 → 17, `ck_audit_events_event_type`
+now created three times in the offline script, admin permission set (+3), admin route count 2 → 24. No existing test
+was removed or skipped.
+
+### Limitations (real)
+
+* **Staging rows hold plaintext personal data** until import or discard, with no automatic expiry (no TTL job yet).
+* **Imports may set staff references** (`assigned_to_user_id`, `author_user_id`, `verified_by_user_id`, `officer_user_id`)
+  to any existing user; existence is checked, the referenced user's role is not.
+* Uniqueness is pre-checked case-insensitively; MySQL's `utf8mb4_0900_ai_ci` also ignores accents, so an accent-only
+  duplicate is caught by the INSERT and reported as a generic `import_failed` (nothing imported).
+* PII detection is the deterministic pattern baseline (not NER): names and addresses in free text are not found.
+* Imported data cannot be removed through the API (by design; deleting business records is out of scope).
+* Request bodies of JSON endpoints have no app-level size limit (Pydantic field limits apply after parsing); put a
+  reverse-proxy body limit in front in production. CSV uploads are capped by the app.
+* The 0005 downgrade with `allow_data_loss` deletes the Task 04 audit events before its (non-transactional) DDL; take a
+  backup first. Offline (`--sql`) downgrades skip the data check, as in 0003/0004.
+* Access requests are the engine's `data_access` decisions; there is no request/approval workflow, incident detection or
+  export endpoint, and the overview says so instead of showing numbers.
+
+---
+
+## 0.1 Task 03 — Privacy protection services
 
 ### Verification (Windows 11, Python 3.12.5, MySQL 8.0.40, Node 22.6.0, npm 10.8.2)
 
@@ -102,7 +162,7 @@ No test was deleted, skipped or weakened.
 
 ---
 
-## 0.1 Task 02 — Deterministic privacy engine
+## 0.2 Task 02 — Deterministic privacy engine
 
 ### Verification (Windows 11, Python 3.12.5, MySQL 8.0.40, Node 22.6.0, npm 10.8.2)
 
@@ -262,7 +322,7 @@ if the new tables hold data unless `-x allow_data_loss=true` is given.
 | POST | `/api/v1/auth/logout` | session + CSRF (cookie simply cleared if no valid session) |
 | GET | `/api/v1/admin/audit-events` | `audit:read` (admin) |
 | POST | `/api/v1/admin/users/{id}/revoke-sessions` | `sessions:revoke` (admin) + CSRF |
-| GET | `/api/v1/{customers,transactions,support-tickets,loans,kyc-documents,crm-notes}[/{id}]` | `<resource>:read` + record scope + field policy (Task 03, §0) |
+| GET | `/api/v1/{customers,transactions,support-tickets,loans,kyc-documents,crm-notes}[/{id}]` | `<resource>:read` + record scope + field policy (Task 03, §0.1) |
 
 Admin: `session:read`, `overview:view`, `agents:view`, `audit:read`, `sessions:revoke`, `customers:read`, `kyc_documents:read`.
 Support: `session:read`, `workspace:view`, `customers:read`, `transactions:read`, `support_tickets:read`, `crm_notes:read`.

@@ -1,8 +1,9 @@
 """Persisted privacy policy rules (Task 02, migration 0003).
 
 One row = one decision for (role, resource, field, operation). The table is created EMPTY: with no rows
-the privacy engine denies every protected field (default deny). Nothing in the application writes to it
-yet; policy administration belongs to the Admin Dashboard task.
+the privacy engine denies every protected field (default deny). It is written only by the Admin policy API
+(``app.services.policy_admin``, Task 04) and the development-only demo loader
+(``app.privacy.demo_policies``); both validate every rule with ``app.privacy.policy.parse_rule`` first.
 
 Database-level guards (CHECK constraints) make the most dangerous malformed rows impossible: unknown
 roles, operations, effects or strategies; a DENY row carrying a strategy; an ALLOW row without one;

@@ -30,11 +30,14 @@ from app.db.session import build_engine
 _TABLES_0001 = frozenset({"roles", "users", "customers", "transactions", "support_tickets", "loans", "kyc_documents", "crm_notes"})
 _TABLES_0002 = _TABLES_0001 | {"auth_sessions", "login_attempts", "audit_events"}  # Task 01C
 _TABLES_0003 = _TABLES_0002 | {"privacy_policy_rules"}  # Task 02
+_TABLES_0005 = _TABLES_0003 | {"datasets", "dataset_pii_findings", "dataset_staging_rows"}  # Task 04
 # Tables that exist when ``alembic_version`` records each revision (None = base, no tables).
 REVISION_TABLES: dict[str | None, frozenset[str]] = {
     None: frozenset(), "0001": _TABLES_0001, "0002": _TABLES_0002, "0003": _TABLES_0003, "0004": _TABLES_0003,
+    "0005": _TABLES_0005,
 }  # fmt: skip
-KNOWN_TABLES = {"alembic_version"} | _TABLES_0003
+HEAD_REVISION = "0005"
+KNOWN_TABLES = {"alembic_version"} | _TABLES_0005
 
 _mysql_skipped: list[str] = []
 

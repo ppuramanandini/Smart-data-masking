@@ -4,7 +4,7 @@ import pytest
 from alembic import command
 from sqlalchemy import create_engine, inspect, text
 
-from tests.conftest import KNOWN_TABLES, REVISION_TABLES, alembic_config, reset_schema
+from tests.conftest import HEAD_REVISION, KNOWN_TABLES, REVISION_TABLES, alembic_config, reset_schema
 
 
 def _state(engine):  # noqa: ANN001
@@ -16,7 +16,7 @@ def _state(engine):  # noqa: ANN001
 
 def _assert_at_head(engine):  # noqa: ANN001
     version, tables = _state(engine)
-    assert version == ["0004"]
+    assert version == [HEAD_REVISION]
     assert tables == KNOWN_TABLES
 
 
@@ -42,7 +42,7 @@ def test_reset_recovers_from_tables_left_by_an_interrupted_upgrade(mysql_url, my
     _assert_at_head(mysql_engine)
 
 
-@pytest.mark.parametrize("revision", ["base", "0001", "0002", "0003", "0004"])
+@pytest.mark.parametrize("revision", ["base", "0001", "0002", "0003", "0004", "0005"])
 def test_reset_is_repeatable_from_every_consistent_revision(mysql_url, mysql_engine, revision):
     reset_schema(mysql_url, mysql_engine)
     command.downgrade(alembic_config(mysql_url, allow_data_loss=True), revision)

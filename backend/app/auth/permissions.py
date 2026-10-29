@@ -21,7 +21,7 @@ from app.models.enums import RoleCode
 
 class Permission(enum.StrEnum):
     SESSION_READ = "session:read"  # read own session / identity
-    OVERVIEW_VIEW = "overview:view"  # Admin Overview page (frontend; mock data)
+    OVERVIEW_VIEW = "overview:view"  # Admin Overview page; GET /api/v1/admin/{overview,activity,health} (Task 04)
     AGENTS_VIEW = "agents:view"  # Agent Activity Center page (frontend; simulated)
     WORKSPACE_VIEW = "workspace:view"  # role workspace page (frontend)
     AUDIT_READ = "audit:read"  # GET /api/v1/admin/audit-events
@@ -33,6 +33,10 @@ class Permission(enum.StrEnum):
     LOANS_READ = "loans:read"  # GET /api/v1/loans[/{id}] (loan officers: own + unassigned)
     KYC_DOCUMENTS_READ = "kyc_documents:read"  # GET /api/v1/kyc-documents[/{id}]
     CRM_NOTES_READ = "crm_notes:read"  # GET /api/v1/crm-notes[/{id}]
+    # Task 04: Admin data management (administrator only)
+    DATASETS_MANAGE = "datasets:manage"  # /api/v1/admin/datasets: CSV upload, PII scan, import, discard
+    POLICIES_MANAGE = "policies:manage"  # /api/v1/admin/policies: list, create, update, (de)activate rules
+    USERS_MANAGE = "users:manage"  # /api/v1/admin/users: list, create, change role / status
 
 
 _NON_ADMIN = frozenset({Permission.SESSION_READ, Permission.WORKSPACE_VIEW})
@@ -49,6 +53,9 @@ ROLE_PERMISSIONS: dict[RoleCode, frozenset[Permission]] = {
             Permission.SESSIONS_REVOKE,
             Permission.CUSTOMERS_READ,
             Permission.KYC_DOCUMENTS_READ,
+            Permission.DATASETS_MANAGE,
+            Permission.POLICIES_MANAGE,
+            Permission.USERS_MANAGE,
         }
     ),
     RoleCode.SUPPORT: _NON_ADMIN

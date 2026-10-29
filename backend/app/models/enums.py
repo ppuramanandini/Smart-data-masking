@@ -30,6 +30,12 @@ class AuditEventType(enum.StrEnum):
     USER_CREATED = "user_created"
     PASSWORD_SET = "password_set"
     DATA_ACCESS = "data_access"  # Task 02: privacy engine decision (outcome success / denied / failure)
+    # Task 04 (migration 0005): Admin data management. Ids and reason codes only, never values.
+    DATASET_UPLOADED = "dataset_uploaded"  # resource = target table, record_id = dataset id
+    DATASET_IMPORTED = "dataset_imported"
+    DATASET_DISCARDED = "dataset_discarded"
+    POLICY_CHANGED = "policy_changed"  # reason created / updated / activated / deactivated; record_id = rule id
+    USER_UPDATED = "user_updated"  # role or status change by an administrator
 
 
 class AuditOutcome(enum.StrEnum):
@@ -72,6 +78,27 @@ class MaskingStrategy(enum.StrEnum):
     NAME = "name"  # leading characters of each word only
     REDACT = "redact"  # redaction marker
     SANITIZE = "sanitize"  # Task 03: free text with detected personal data replaced by placeholders
+
+
+class DatasetStatus(enum.StrEnum):
+    """Lifecycle of an uploaded CSV (Task 04). ``validated`` and ``import_failed`` hold staging rows."""
+
+    VALIDATED = "validated"  # passed validation and the PII scan; waiting for an administrator to import it
+    REJECTED = "rejected"  # failed validation; nothing staged
+    IMPORTED = "imported"  # rows written to the target table; staging rows deleted
+    IMPORT_FAILED = "import_failed"  # import rolled back (e.g. a referenced record vanished); may be retried
+    DISCARDED = "discarded"  # withdrawn by an administrator; staging rows deleted
+
+
+class ValidationStatus(enum.StrEnum):
+    PASSED = "passed"
+    FAILED = "failed"
+
+
+class PiiScanStatus(enum.StrEnum):
+    COMPLETED = "completed"
+    FAILED = "failed"  # the scan raised; the dataset cannot be imported
+    NOT_RUN = "not_run"  # validation failed first
 
 
 class CustomerSegment(enum.StrEnum):

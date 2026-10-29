@@ -12,15 +12,19 @@
 - **Task 03:** **privacy-protected, read-only business-data endpoints** for all six business tables, a shared
   protected-data service, deterministic sensitive-data detection and free-text sanitisation. See
   [Business-data endpoints](#business-data-endpoints-task-03).
+- **Task 04:** the **Admin backend**: a dataset registry with secure two-phase CSV upload and import, PII
+  scan summaries, privacy-policy administration, staff account administration, and overview / activity /
+  health / audit APIs. See [Admin backend](#admin-backend-task-04).
 
-There are still **no dashboard endpoints and no AI/LLM components**, and **the frontend pages still render bundled
-mock data** (they do not call the new endpoints yet). With an empty `privacy_policy_rules` table every
-business-data request is denied (403); see [Policies](#policies-default-deny-and-how-to-configure-them).
+There are still **no AI/LLM components**, and **the frontend pages still render bundled mock data**: they do
+not call the Admin or business-data endpoints yet (wiring the Admin UI is the next task). With an empty
+`privacy_policy_rules` table every business-data request is denied (403); see
+[Policies](#policies-default-deny-and-how-to-configure-them).
 
 Target: Windows 11 · Python 3.12.5 · MySQL Community Server 8.0.40 · Node.js 22.6.0 · npm 10.8.2.
 Task 01C was tested on Linux (MySQL 8.0.46) and then verified on Windows 11 with MySQL 8.0.40. Task 02 was
 tested on Windows 11 with Python 3.12.5, MySQL 8.0.40, Node 22.6.0 and npm 10.8.2: `pytest --require-mysql`
-**581 passed**. Task 03 was tested on the same Windows 11 setup; results are in `PROJECT_STATUS.md` §0.
+**581 passed**. Task 03 was tested on the same Windows 11 setup; results are in `PROJECT_STATUS.md` §0.1. Task 04 results are in §0.
 
 ---
 
@@ -91,10 +95,16 @@ MySQL commits each schema change immediately, so a failed migration cannot be ro
 Then:
 
 ```powershell
-python -m alembic upgrade head         # applies 0002 (auth, five roles), 0003 (privacy rules), 0004 (sanitize)
-python -m alembic current              # expect: 0004 (head)
+python -m alembic upgrade head         # applies 0002 (auth, five roles), 0003 (privacy rules), 0004 (sanitize), 0005 (datasets)
+python -m alembic current              # expect: 0005 (head)
 python -m alembic check                # expect: No new upgrade operations detected.
 ```
+
+Migration **0005** (Task 04) is additive: it creates the empty `datasets`, `dataset_pii_findings` and
+`dataset_staging_rows` tables and adds five admin event types to the `audit_events` CHECK constraint. No
+existing row is changed. Its downgrade refuses while `datasets` holds rows or the new audit events exist
+(override: `-x allow_data_loss=true`, which deletes those audit events and drops the three tables; rows
+already imported into the business tables are not touched).
 
 Migration **0004** (Task 03) is additive: `privacy_policy_rules.strategy` widens from VARCHAR(7) to VARCHAR(8)
 and its CHECK constraint accepts the new strategy `sanitize`. No row is changed. Its downgrade refuses while any
@@ -202,8 +212,9 @@ If your backend runs elsewhere, set `NISHJAY_API_URL` before `npm run dev`:
 | POST | `/api/v1/auth/login` | public, Origin-checked | Body `{"email","password"}` only (any extra field such as `role` → 422). 200 sets the session cookie and returns the user, permissions and CSRF token. 401 generic. 429 + `Retry-After` when rate limited |
 | GET | `/api/v1/auth/session` | `session:read` (all roles) | Current user, role, permissions, CSRF token, expiry times |
 | POST | `/api/v1/auth/logout` | session + CSRF | Revokes the session server-side and clears the cookie (204). Without a valid session it just clears the cookie |
-| GET | `/api/v1/admin/audit-events` | `audit:read` (admin) | Newest first; `limit` (1–200), `before_id`, `event_type` |
+| GET | `/api/v1/admin/audit-events` | `audit:read` (admin) | Newest first; `limit` (1–200), `before_id`, filters (Task 04, see below) |
 | POST | `/api/v1/admin/users/{id}/revoke-sessions` | `sessions:revoke` (admin) + CSRF | Ends all active sessions of a user |
+| | `/api/v1/admin/…` (Task 04) | admin-only + CSRF on writes | Datasets, policies, users, overview, activity, health, access requests: [Admin backend](#admin-backend-task-04) |
 | GET | `/api/v1/customers`, `/api/v1/customers/{id}` | `customers:read` + field policy | Task 03, see below |
 | GET | `/api/v1/transactions`, `…/{id}` | `transactions:read` + field policy | |
 | GET | `/api/v1/support-tickets`, `…/{id}` | `support_tickets:read` + field policy | support: own and unassigned tickets only |
@@ -222,6 +233,7 @@ Errors have the shape `{"detail": "...", "code": "..."}`. Every response carries
 | `overview:view` · `agents:view` | ✓ | | | | |
 | `workspace:view` | | ✓ | ✓ | ✓ | ✓ |
 | `audit:read` · `sessions:revoke` | ✓ | | | | |
+| `datasets:manage` · `policies:manage` · `users:manage` (Task 04) | ✓ | | | | |
 | `customers:read` | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `transactions:read` | | ✓ | ✓ | ✓ | |
 | `support_tickets:read` | | ✓ | | | |
@@ -383,6 +395,113 @@ notes; free text is `sanitize`d. To remove them, delete the rows whose `descript
 
 ---
 
+## Admin backend (Task 04)
+
+Every route below is under `/api/v1/admin`, needs a session with an **administrator-only** permission, and
+(for POST/PATCH) the `X-CSRF-Token` header and a trusted `Origin`. Query and body models reject unknown
+members (422); 422 bodies list locations and codes only and **never echo submitted values** (passwords
+included). Errors: `{"detail", "code"}`, plus `errors` (row/column/code or loc/code) and `ref_id` (the
+dataset or rule a request refers to) where relevant. A database outage is 503 and changes nothing.
+
+### Datasets: two-phase CSV upload and import (`datasets:manage`)
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/datasets/import-format` | Target tables, importable columns (type, required, length, choices, foreign key, unique, PII class), size and row limits |
+| POST | `/datasets?resource=&display_name=[&filename=]` | Body: the raw file, `Content-Type: text/csv` (UTF-8). **201** `{dataset, preview}` when valid; **422** `validation_failed` + `ref_id` + `errors` when not; 409 `duplicate_upload` + `ref_id`; 413; 415 |
+| GET | `/datasets?status=&resource=&limit=&offset=` | Page of datasets, newest first |
+| GET | `/datasets/{id}` | Metadata, validation problems, PII scan summary (counts only) |
+| GET | `/datasets/{id}/preview` | First 5 staged rows, masked (409 once imported or discarded) |
+| POST | `/datasets/{id}/import` | `{dataset, replayed}`. Writes every staged row in one transaction; 422 `import_failed` + `errors` rolls back everything |
+| POST | `/datasets/{id}/discard` | Withdraws a not-yet-imported dataset and deletes its staged rows |
+
+* **Controlled mapping.** An upload targets one of the six business tables (`resource`, an allowlist). The
+  header must name that table's columns (all but `id` and the timestamps). Header names are compared
+  with the allowlist, never put into SQL. No table, schema or database is ever created or chosen by an
+  upload. Unknown headers are reported by position only (`#3`), because a header can itself be data.
+* **Validation** (whole file, before anything is stored): size (`DATASET_MAX_UPLOAD_BYTES`, default 2 MiB;
+  refused from `Content-Length` before reading, and while streaming), UTF-8 only, no NUL bytes (rejects
+  .xlsx and UTF-16), strict CSV quoting, at most `DATASET_MAX_ROWS` (default 5000) rows and 64 columns.
+  Per cell: type, length, enum values, the tables' CHECK ranges, ISO 8601 dates (UTC if no offset), no
+  control, zero-width or bidi-override characters (cells are NFC-normalised), line breaks only in
+  free-text columns, no leading `=` or `@`, and a leading `+`/`-` only on phone- or number-like text
+  (formula injection). UNIQUE columns must be unique in the file (case-insensitive) and not already in
+  the table; foreign keys (`customer_id`, staff ids) must exist. Problems are stored as
+  `{row, column, code}`; the API adds a fixed message. **Cell values are never stored in, or returned by,
+  a problem.** The first 50 problems are kept and all of them are counted.
+* **PII scan** (`dataset_pii_findings`): per column, category and match type, the number of rows affected
+  and occurrences, plus `requires_review` for ambiguous matches. Schema-classified columns are always
+  reported; text columns are also scanned with the deterministic detector (`app.privacy.detection`). This
+  is **pattern matching, not trained NER**: names, addresses and anything without a fixed shape are not
+  found in free text. A failed scan blocks the import.
+* **Preview**: every column classified as personal data is shown as `••••••`; unclassified text columns
+  are sanitised (`[EMAIL]`, `[PHONE]`, …); other columns are shown as validated.
+* **Import = approval.** Uploads are only staged (`dataset_staging_rows`, which hold the cell values until
+  import or discard). `POST /import` locks the dataset row, re-checks references and uniqueness (the
+  table may have changed), inserts every row, deletes the staging rows and marks the dataset
+  `imported`, all in **one transaction** with its audit event. Any failure rolls back all of it and marks
+  the dataset `import_failed` with its problems; the staged rows stay for a retry.
+* **Retries and duplicates.** Re-importing an imported dataset changes nothing (`replayed: true`); two
+  concurrent imports run one after the other. Uploading the same rows (a digest of the parsed rows, so BOM, line endings and row order do not
+  matter) for the same table while
+  an earlier upload is validated, import_failed or imported is refused (409, enforced by a UNIQUE key, so
+  also under races). Rejected and discarded uploads do not block a new upload.
+* Statuses: `validated` → `imported` | `import_failed` (→ retry or `discarded`) | `discarded`; or `rejected`.
+  Imported rows are never deleted by this API. Once imported they are ordinary business rows and are only
+  readable through the privacy engine.
+
+### Privacy policies (`policies:manage`)
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/policies/catalog` | Roles, operations, effects, strategies with reveal limits; each dataset's fields (kind, PII class, permitted strategies) and the roles that can reach it |
+| GET | `/policies?role=&resource=&field=&operation=&effect=&is_active=&limit=&offset=` | Rules |
+| POST | `/policies` | Create `{role, resource, field, operation, effect, strategy?, reveal_first?, reveal_last?, description?, is_active?}` (201) |
+| GET · PATCH | `/policies/{id}` | Read; change `effect` / `strategy` / `reveal_first` / `reveal_last` / `description` only |
+| POST | `/policies/{id}/activate` · `/deactivate` | Idempotent. Activation re-validates the stored rule |
+
+Each write is validated with **the same `parse_rule` the engine applies when it loads rules** (five roles,
+catalog datasets and fields only, strategy permitted for the field's kind, reveal limits, deny without a
+strategy, no unmasked export of personal data). In addition an `allow` rule is refused for a role that
+cannot reach the dataset (no permission or record scope), one rule per (role, dataset, field, operation)
+exists (409 `policy_conflict` + `ref_id`), the key cannot change, and the description may not contain a
+recognisable identifier. There is no delete: deactivate instead. Changes apply **on the next request
+without a restart** (the engine reads active rules per evaluation), default deny is unchanged, and every
+change is audited (`policy_changed`) in the same transaction. Nothing a client, the frontend or an AI layer
+sends at read time can widen a decision.
+
+### Staff accounts (`users:manage`)
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/users?q=&role=&is_active=&limit=&offset=` | Accounts (`q`: email or name substring; wildcards are literal) |
+| POST | `/users` | `{email, full_name, role, password?}` (201). Without `password` the account cannot sign in until `python -m app.cli set-password` |
+| GET · PATCH | `/users/{id}` | Read; change `role`, `is_active`, `full_name` |
+| POST | `/users/{id}/revoke-sessions` | (Task 01C) end all sessions |
+
+Responses contain `has_password` and `active_sessions`, never a hash or token. Passwords go through the
+login path's policy and Argon2id hasher and are not stored, logged, audited or returned. Only the five role
+codes are accepted. A role change or deactivation revokes all of the user's sessions in the same
+transaction. An administrator cannot change their own role or status, and the last active administrator
+cannot be demoted or deactivated. Audit: `user_created`, `user_updated`, `session_revoked`.
+
+### Overview, activity, health, audit (`overview:view`, `audit:read`)
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/overview` | Datasets by status, uploads/imports by outcome, PII totals by category, access requests (all time / 24 h / 7 days), policy and user counts, business-table sizes with PII field and ruled-field counts, the last 10 audit events, health, and `unavailable` |
+| GET | `/activity?days=1..90` | Per UTC day, zero-filled: access requests (allowed / denied / failed), uploads, imports, policy changes |
+| GET | `/health` | Database (latency), schema revision vs. the code's head, policy store and audit log readable; `ok` or `degraded` |
+| GET | `/access-requests` | `data_access` audit events: `outcome`, `actor_user_id`, `actor_role`, `resource`, `record_id`, `since`, `until`, `before_id`, `limit` |
+| GET | `/audit-events` | All events: the filters above plus `event_type`, `target_user_id`, `user_id` (actor or target) |
+
+All numbers come from persisted rows or live checks. Security incidents, emergency-unmask approvals,
+export requests and agent activity do not exist yet: they are listed in `unavailable` with
+`reason: not_implemented` instead of being estimated. "Access requests" are the privacy engine's
+`data_access` decisions; there is no request/approval workflow. Date ranges are limited to 366 days.
+
+---
+
 ## Layout
 
 ```
@@ -393,15 +512,19 @@ backend/
 │  ├─ core/                 config (Settings), clock, errors (ApiError), middleware (request id, headers)
 │  ├─ auth/                 passwords (Argon2id), permissions, tokens, service (login/sessions/rate limit),
 │  │                        dependencies (current_session, require_permission, require_csrf), audit writer
-│  ├─ api/routes/           health.py, auth.py, admin.py, data.py (Task 03 business-data reads)
+│  ├─ api/routes/           health.py, auth.py, admin.py, data.py (Task 03 business-data reads),
+│  │                        admin_datasets.py, admin_policies.py, admin_monitoring.py (Task 04)
 │  ├─ db/                   base (naming convention, PII tags), session (engine, session scope)
 │  ├─ models/               identity (Role, User), banking (6 tables), security (AuthSession, LoginAttempt, AuditEvent),
-│  │                        privacy (PrivacyPolicyRule)
+│  │                        privacy (PrivacyPolicyRule), datasets (Dataset, DatasetPiiFinding, DatasetStagingRow)
 │  ├─ privacy/              Task 02: catalog, strategies, policy, repository, engine; Task 03: detection,
 │  │                        demo_policies (development only)
-│  ├─ services/             Task 03: protected_data (the only path from business tables to a response)
+│  ├─ services/             Task 03: protected_data (the only path from business tables to a response);
+│  │                        Task 04: csv_import (pure validation/scan/preview), datasets, policy_admin,
+│  │                        user_admin, monitoring, admin_errors
 │  ├─ schemas/              response/request models
 │  └─ seed/                 synthetic generator + insert-only loader + CLI
 ├─ alembic/versions/        0001 initial schema · 0002 auth & audit, five approved roles · 0003 privacy rules, data-access audit · 0004 sanitize strategy
+│                           · 0005 dataset registry, PII findings, staging rows, admin audit events
 └─ tests/                   unit tests + tests/mysql (integration, marker "mysql")
 ```

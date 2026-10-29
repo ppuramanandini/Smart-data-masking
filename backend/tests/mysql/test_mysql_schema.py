@@ -8,10 +8,11 @@ from sqlalchemy import inspect, insert, text
 from sqlalchemy.exc import DBAPIError, IntegrityError, StatementError
 
 from app.models import Customer, Role, Transaction
-from tests.conftest import alembic_config
+from tests.conftest import HEAD_REVISION, alembic_config
 
 EXPECTED = {"roles", "users", "customers", "transactions", "support_tickets", "loans", "kyc_documents", "crm_notes",
-            "auth_sessions", "login_attempts", "audit_events", "privacy_policy_rules"}  # fmt: skip
+            "auth_sessions", "login_attempts", "audit_events", "privacy_policy_rules",
+            "datasets", "dataset_pii_findings", "dataset_staging_rows"}  # fmt: skip  (last three: Task 04, 0005)
 
 CUSTOMER = {
     "customer_ref": "CUS-T1", "full_name": "Test Person", "phone": "+91 90000 00000", "email": "t@example.test",
@@ -42,8 +43,8 @@ def test_migration_creates_all_tables_innodb_utf8mb4(mysql_engine):
             text("SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=:db"), {"db": db}
         ).scalar_one()
     assert all(r.ENGINE == "InnoDB" and r.TABLE_COLLATION == "utf8mb4_0900_ai_ci" for r in rows)
-    assert version == "0004"
-    assert checks == 28 and fks == 13  # 0001: 18 / 10; 0002 adds 3 / 3; 0003 adds 7 / 0; 0004 replaces 1 / 0
+    assert version == HEAD_REVISION
+    assert checks == 33 and fks == 17  # 0001: 18 / 10; 0002 adds 3 / 3; 0003 adds 7 / 0; 0004 replaces 1 / 0; 0005 adds 5 / 4
 
 
 def test_models_match_migrated_schema(mysql_url, mysql_engine):

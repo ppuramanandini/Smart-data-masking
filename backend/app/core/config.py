@@ -79,6 +79,10 @@ class Settings(BaseSettings):
     argon2_memory_kib: int = Field(default=65536, ge=1024, le=1_048_576)
     argon2_parallelism: int = Field(default=4, ge=1, le=16)
 
+    # --- Admin CSV uploads (Task 04) ---
+    dataset_max_upload_bytes: int = Field(default=2 * 1024 * 1024, ge=1024, le=20 * 1024 * 1024)
+    dataset_max_rows: int = Field(default=5000, ge=1, le=50_000)
+
     @field_validator("database_url", "test_database_url", mode="before")
     @classmethod
     def _blank_is_none(cls, v: object) -> object:

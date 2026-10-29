@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -24,6 +25,7 @@ class ApiError(Exception):
         *,
         headers: dict[str, str] | None = None,
         clear_session_cookie: bool = False,
+        extra: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(detail)
         self.status_code = status_code
@@ -31,6 +33,7 @@ class ApiError(Exception):
         self.detail = detail
         self.headers = headers or {}
         self.clear_session_cookie = clear_session_cookie
+        self.extra = extra or {}  # additional safe JSON members (Task 04: ``errors``, ``ref_id``)
 
 
 def install_error_handlers(app: FastAPI, *, safe_validation_paths: tuple[str, ...] = ()) -> None:
@@ -62,7 +65,8 @@ def install_error_handlers(app: FastAPI, *, safe_validation_paths: tuple[str, ..
 
     @app.exception_handler(ApiError)
     async def _handle(request: Request, exc: ApiError) -> JSONResponse:
-        response = JSONResponse({"detail": exc.detail, "code": exc.code}, status_code=exc.status_code, headers=exc.headers)
+        body = exc.extra | {"detail": exc.detail, "code": exc.code}
+        response = JSONResponse(body, status_code=exc.status_code, headers=exc.headers)
         if exc.clear_session_cookie:
             settings = request.app.state.settings
             response.delete_cookie(

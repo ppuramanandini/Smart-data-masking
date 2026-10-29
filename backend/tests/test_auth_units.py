@@ -79,7 +79,10 @@ def test_unknown_or_retired_roles_get_no_permissions(retired):
     assert permissions_for(retired) == frozenset()
 
 
-ADMIN_ONLY = {Permission.OVERVIEW_VIEW, Permission.AGENTS_VIEW, Permission.AUDIT_READ, Permission.SESSIONS_REVOKE}
+ADMIN_ONLY = {
+    Permission.OVERVIEW_VIEW, Permission.AGENTS_VIEW, Permission.AUDIT_READ, Permission.SESSIONS_REVOKE,
+    Permission.DATASETS_MANAGE, Permission.POLICIES_MANAGE, Permission.USERS_MANAGE,  # Task 04
+}  # fmt: skip
 
 
 # Task 03 dataset read gates per role (fields still need explicit privacy policy rules).
@@ -283,7 +286,7 @@ def test_inventory_detects_a_planted_unprotected_route():
 def test_admin_routes_require_admin_only_permissions():
     app = create_app(test_settings())
     admin_routes = [r for r in all_api_routes(app) if r.path.startswith("/api/v1/admin/")]
-    assert len(admin_routes) == 2
+    assert len(admin_routes) == 24  # Task 01C: 2; Task 04: users, datasets, policies, monitoring
     for route in admin_routes:
         if True:
             perms = {getattr(c, "required_permission", None) for c in _dependency_calls(route.dependant)} - {None}

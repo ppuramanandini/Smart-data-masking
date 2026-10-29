@@ -1,16 +1,18 @@
 """Security audit writer.
 
-Each event is written in its OWN short transaction, so it persists even when the request that caused
-it fails or is rolled back. Only fixed, non-secret columns exist, so passwords, tokens, cookies or
-request bodies cannot be written here.
+``record`` writes each event in its OWN short transaction, so it persists even when the request that
+caused it fails or is rolled back. ``record_in`` (Task 04) writes inside the caller's transaction, for
+administrative changes that must not commit without their audit row. Only fixed, non-secret columns
+exist, so passwords, tokens, cookies or request bodies cannot be written here.
 """
 
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from fastapi import Request
-from sqlalchemy import Engine, insert
+from sqlalchemy import Connection, Engine, insert
 
 from app.core.clock import Clock
 from app.models.enums import AuditEventType, AuditOutcome
@@ -28,7 +30,19 @@ class AuditWriter:
     def _engine(self) -> Engine:
         return self._engine_provider()
 
-    def record(
+    def record(self, event_type: AuditEventType, outcome: AuditOutcome, **fields: Any) -> None:
+        """Write one event in its own transaction (keyword fields as in ``_row``)."""
+        with self._engine.begin() as conn:
+            self.record_in(conn, event_type, outcome, **fields)
+
+    def record_in(self, conn: Connection, event_type: AuditEventType, outcome: AuditOutcome, **fields: Any) -> None:
+        """Write one event inside the caller's transaction: the change and its audit row commit together,
+        and a failed audit write rolls the change back (fail closed)."""
+        row = self._row(event_type, outcome, **fields)
+        conn.execute(insert(AuditEvent.__table__).values(**row))
+        log.info("audit %s %s actor=%s reason=%s", event_type.value, outcome.value, row["actor_user_id"], row["reason"])
+
+    def _row(
         self,
         event_type: AuditEventType,
         outcome: AuditOutcome,
@@ -42,8 +56,8 @@ class AuditWriter:
         resource: str | None = None,
         operation: str | None = None,
         record_id: str | None = None,
-    ) -> None:
-        row = {
+    ) -> dict[str, Any]:
+        return {
             "occurred_at": self._clock.now(),
             "event_type": event_type.value,
             "outcome": outcome.value,
@@ -59,6 +73,3 @@ class AuditWriter:
             "operation": operation[:16] if operation else None,
             "record_id": record_id[:64] if record_id else None,
         }
-        with self._engine.begin() as conn:
-            conn.execute(insert(AuditEvent.__table__).values(**row))
-        log.info("audit %s %s actor=%s reason=%s", event_type.value, outcome.value, actor_user_id, reason)

@@ -287,6 +287,7 @@ class FieldFinding:
     match_type: MatchType
     sensitivity: str | None  # the column's classification, if any
     count: int = 1  # number of spans (content findings only)
+    requires_review: bool = False  # Task 04: at least one span was an ambiguous pattern match
 
 
 def scan_record(
@@ -313,8 +314,11 @@ def scan_record(
                 out.append(FieldFinding(name, "unscannable", MatchType.PATTERN, getattr(spec.sensitivity, "value", None)))
                 continue
             counts: dict[tuple[Category, MatchType], int] = {}
+            review: set[tuple[Category, MatchType]] = set()
             for f in findings:
                 counts[(f.category, f.match_type)] = counts.get((f.category, f.match_type), 0) + 1
+                if f.requires_review:
+                    review.add((f.category, f.match_type))
             for (cat, mt), n in sorted(counts.items(), key=lambda kv: (_CATEGORY_ORDER[kv[0][0]], kv[0][1].value)):
-                out.append(FieldFinding(name, cat.value, mt, getattr(spec.sensitivity, "value", None), n))
+                out.append(FieldFinding(name, cat.value, mt, getattr(spec.sensitivity, "value", None), n, (cat, mt) in review))
     return out

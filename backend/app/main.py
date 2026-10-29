@@ -15,7 +15,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
-from app.api.routes import admin, auth, data, health
+from app.api.routes import admin, admin_datasets, admin_monitoring, admin_policies, auth, data, health
 from app.auth.audit import AuditWriter
 from app.auth.service import AuthService
 from app.core.clock import Clock
@@ -24,7 +24,13 @@ from app.core.errors import install_error_handlers
 from app.core.middleware import install_middleware
 from app.db.session import Database
 from app.privacy import PrivacyEngine, SqlPolicyRepository
+from app.services.datasets import DatasetService
+from app.services.monitoring import MonitoringService
+from app.services.policy_admin import PolicyAdminService
 from app.services.protected_data import ProtectedDataService
+from app.services.user_admin import UserAdminService
+
+ADMIN_PREFIX = "/api/v1/admin"
 
 CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 CORS_HEADERS = ["Authorization", "Content-Type", "X-Requested-With", "X-CSRF-Token", "X-Request-ID"]
@@ -46,8 +52,9 @@ def create_app(settings: Settings | None = None, *, clock: Clock | None = None) 
         title="NISHJAY API",
         version=__version__,
         summary=(
-            "Authentication & authorization foundation (Task 01C), deterministic privacy engine (Task 02) and "
-            "privacy-protected, read-only business-data endpoints (Task 03). No dashboard endpoints yet."
+            "Authentication & authorization foundation (Task 01C), deterministic privacy engine (Task 02), "
+            "privacy-protected, read-only business-data endpoints (Task 03) and the Admin backend: dataset "
+            "registry and CSV import, PII scan summaries, policy and user administration, monitoring (Task 04)."
         ),
         docs_url=None if is_prod else "/docs",
         redoc_url=None,
@@ -62,8 +69,16 @@ def create_app(settings: Settings | None = None, *, clock: Clock | None = None) 
     app.state.privacy = PrivacyEngine(SqlPolicyRepository(lambda: database.engine), audit)
     # Task 03: the only path from the business tables to a response (scope + field policy + masking + audit).
     app.state.protected_data = ProtectedDataService(lambda: database.engine, app.state.privacy, audit)
+    # Task 04: Admin data management. Policy writes go to the same table the engine reads on every request.
+    app.state.datasets = DatasetService(lambda: database.engine, audit, clock, settings)
+    app.state.policy_admin = PolicyAdminService(lambda: database.engine, audit, clock)
+    app.state.user_admin = UserAdminService(lambda: database.engine, audit, clock, app.state.auth.passwords)
+    app.state.monitoring = MonitoringService(
+        lambda: database.engine, database, clock, app.state.policy_admin, app.state.user_admin
+    )
 
-    install_error_handlers(app, safe_validation_paths=data.DATA_PATHS)
+    # Admin request bodies can hold passwords: their 422 responses never echo submitted values either.
+    install_error_handlers(app, safe_validation_paths=(*data.DATA_PATHS, ADMIN_PREFIX))
     install_middleware(app)
     # Narrow CORS: only the explicitly configured origins (default: the local Vite dev server).
     # In local development the SPA normally calls the API through the Vite proxy (same origin), so CORS
@@ -81,5 +96,8 @@ def create_app(settings: Settings | None = None, *, clock: Clock | None = None) 
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(admin.router)
+    app.include_router(admin_datasets.router)
+    app.include_router(admin_policies.router)
+    app.include_router(admin_monitoring.router)
     app.include_router(data.router)
     return app

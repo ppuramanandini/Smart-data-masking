@@ -26,7 +26,7 @@ from app.models import Customer, PrivacyPolicyRule
 from app.models.enums import PrivacyOperation, RoleCode
 from app.privacy import AccessRequest, PrivacyEngine, Principal, Reason, SqlPolicyRepository
 from app.privacy.strategies import FULL_MASK, MASK, REDACTED
-from tests.conftest import FakeClock, alembic_config, reset_schema, test_settings
+from tests.conftest import HEAD_REVISION, FakeClock, alembic_config, reset_schema, test_settings
 
 PW = "correct horse battery staple"
 VITE = "http://localhost:5173"
@@ -103,7 +103,7 @@ def engine_for(mysql_engine) -> PrivacyEngine:  # noqa: ANN001
 def test_head_has_empty_policy_table_and_new_audit_columns(db):
     assert "privacy_policy_rules" in inspect(db).get_table_names()
     with db.connect() as c:
-        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0004"  # Task 03 head
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == HEAD_REVISION
         assert c.execute(text("SELECT COUNT(*) FROM privacy_policy_rules")).scalar_one() == 0  # nothing seeded
     cols = {c["name"]: c for c in inspect(db).get_columns("audit_events")}
     assert {"resource", "operation", "record_id"} <= set(cols)
