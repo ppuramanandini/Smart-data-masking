@@ -3,9 +3,13 @@
 Permissions are defined in code (reviewable, version-controlled) and resolved from the role stored in
 the database for the session's user. A role or permission sent by the client is never consulted.
 
-Only permissions for things that exist today are defined. Role-specific module permissions (tickets,
-loans, analytics, ...) will be added together with their endpoints in later tasks. Until then the four
-non-admin roles have the same *server* permissions.
+Only permissions for things that exist today are defined.
+
+Business-data permissions (Task 03) are RESOURCE-level gates for the read endpoints under
+``/api/v1/{customers,transactions,...}``. They decide whether a role may query a dataset at all; they
+grant no field. Which fields are returned, and how masked, is decided per field by the privacy engine
+from ``privacy_policy_rules`` (default deny), and some resources are further restricted per record in
+``app.services.protected_data``. No export permission exists yet: read never implies export.
 """
 
 from __future__ import annotations
@@ -22,10 +26,19 @@ class Permission(enum.StrEnum):
     WORKSPACE_VIEW = "workspace:view"  # role workspace page (frontend)
     AUDIT_READ = "audit:read"  # GET /api/v1/admin/audit-events
     SESSIONS_REVOKE = "sessions:revoke"  # POST /api/v1/admin/users/{id}/revoke-sessions
+    # Task 03: dataset-level read gates (fields still need explicit privacy policy rules)
+    CUSTOMERS_READ = "customers:read"  # GET /api/v1/customers[/{id}]
+    TRANSACTIONS_READ = "transactions:read"  # GET /api/v1/transactions[/{id}]
+    SUPPORT_TICKETS_READ = "support_tickets:read"  # GET /api/v1/support-tickets[/{id}] (own + unassigned)
+    LOANS_READ = "loans:read"  # GET /api/v1/loans[/{id}] (loan officers: own + unassigned)
+    KYC_DOCUMENTS_READ = "kyc_documents:read"  # GET /api/v1/kyc-documents[/{id}]
+    CRM_NOTES_READ = "crm_notes:read"  # GET /api/v1/crm-notes[/{id}]
 
 
 _NON_ADMIN = frozenset({Permission.SESSION_READ, Permission.WORKSPACE_VIEW})
 
+# Dataset access per role: the minimum each role's job needs (see PROJECT_STATUS.md, Task 03).
+# The administrator is a security administrator, not a super-user: customer and KYC data only.
 ROLE_PERMISSIONS: dict[RoleCode, frozenset[Permission]] = {
     RoleCode.ADMIN: frozenset(
         {
@@ -34,12 +47,16 @@ ROLE_PERMISSIONS: dict[RoleCode, frozenset[Permission]] = {
             Permission.AGENTS_VIEW,
             Permission.AUDIT_READ,
             Permission.SESSIONS_REVOKE,
+            Permission.CUSTOMERS_READ,
+            Permission.KYC_DOCUMENTS_READ,
         }
     ),
-    RoleCode.SUPPORT: _NON_ADMIN,
-    RoleCode.ANALYST: _NON_ADMIN,
-    RoleCode.FRAUD: _NON_ADMIN,
-    RoleCode.LOAN: _NON_ADMIN,
+    RoleCode.SUPPORT: _NON_ADMIN
+    | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.SUPPORT_TICKETS_READ, Permission.CRM_NOTES_READ},
+    RoleCode.ANALYST: _NON_ADMIN | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.LOANS_READ},
+    RoleCode.FRAUD: _NON_ADMIN
+    | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.KYC_DOCUMENTS_READ},
+    RoleCode.LOAN: _NON_ADMIN | {Permission.CUSTOMERS_READ, Permission.LOANS_READ, Permission.KYC_DOCUMENTS_READ},
 }
 
 ROLE_LABELS: dict[RoleCode, str] = {

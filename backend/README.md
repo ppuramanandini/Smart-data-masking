@@ -9,15 +9,18 @@
 - **Task 02:** a **deterministic privacy engine** (`app/privacy/`): role-aware, field-level, default-deny
   decisions and backend masking, with rules stored in MySQL (`privacy_policy_rules`). See
   [Privacy engine](#privacy-engine-task-02).
+- **Task 03:** **privacy-protected, read-only business-data endpoints** for all six business tables, a shared
+  protected-data service, deterministic sensitive-data detection and free-text sanitisation. See
+  [Business-data endpoints](#business-data-endpoints-task-03).
 
-It still has **no dashboard or business-data endpoints and no AI/LLM components**. The privacy engine is
-ready for those endpoints but **no route uses it yet**, so it does not protect any workflow today.
-Authentication establishes *who* is calling and *which endpoints* they may call.
+There are still **no dashboard endpoints and no AI/LLM components**, and **the frontend pages still render bundled
+mock data** (they do not call the new endpoints yet). With an empty `privacy_policy_rules` table every
+business-data request is denied (403); see [Policies](#policies-default-deny-and-how-to-configure-them).
 
 Target: Windows 11 · Python 3.12.5 · MySQL Community Server 8.0.40 · Node.js 22.6.0 · npm 10.8.2.
 Task 01C was tested on Linux (MySQL 8.0.46) and then verified on Windows 11 with MySQL 8.0.40. Task 02 was
 tested on Windows 11 with Python 3.12.5, MySQL 8.0.40, Node 22.6.0 and npm 10.8.2: `pytest --require-mysql`
-**581 passed** (see `PROJECT_STATUS.md`).
+**581 passed**. Task 03 was tested on the same Windows 11 setup; results are in `PROJECT_STATUS.md` §0.
 
 ---
 
@@ -88,10 +91,14 @@ MySQL commits each schema change immediately, so a failed migration cannot be ro
 Then:
 
 ```powershell
-python -m alembic upgrade head         # applies 0002 (auth tables, five approved roles) and 0003 (privacy rules)
-python -m alembic current              # expect: 0003 (head)
+python -m alembic upgrade head         # applies 0002 (auth, five roles), 0003 (privacy rules), 0004 (sanitize)
+python -m alembic current              # expect: 0004 (head)
 python -m alembic check                # expect: No new upgrade operations detected.
 ```
+
+Migration **0004** (Task 03) is additive: `privacy_policy_rules.strategy` widens from VARCHAR(7) to VARCHAR(8)
+and its CHECK constraint accepts the new strategy `sanitize`. No row is changed. Its downgrade refuses while any
+rule uses `sanitize` (override: `-x allow_data_loss=true`, which deletes those rules).
 
 Migration **0003** (Task 02) is additive: it creates the empty `privacy_policy_rules` table and adds three
 nullable columns (`resource`, `operation`, `record_id`) and the `data_access` event type to `audit_events`.
@@ -197,6 +204,12 @@ If your backend runs elsewhere, set `NISHJAY_API_URL` before `npm run dev`:
 | POST | `/api/v1/auth/logout` | session + CSRF | Revokes the session server-side and clears the cookie (204). Without a valid session it just clears the cookie |
 | GET | `/api/v1/admin/audit-events` | `audit:read` (admin) | Newest first; `limit` (1–200), `before_id`, `event_type` |
 | POST | `/api/v1/admin/users/{id}/revoke-sessions` | `sessions:revoke` (admin) + CSRF | Ends all active sessions of a user |
+| GET | `/api/v1/customers`, `/api/v1/customers/{id}` | `customers:read` + field policy | Task 03, see below |
+| GET | `/api/v1/transactions`, `…/{id}` | `transactions:read` + field policy | |
+| GET | `/api/v1/support-tickets`, `…/{id}` | `support_tickets:read` + field policy | support: own and unassigned tickets only |
+| GET | `/api/v1/loans`, `…/{id}` | `loans:read` + field policy | loan officers: own and unassigned loans only |
+| GET | `/api/v1/kyc-documents`, `…/{id}` | `kyc_documents:read` + field policy | |
+| GET | `/api/v1/crm-notes`, `…/{id}` | `crm_notes:read` + field policy | |
 
 Errors have the shape `{"detail": "...", "code": "..."}`. Every response carries `X-Request-ID`.
 `/api/*` responses are `Cache-Control: no-store`. `/docs` is available outside production.
@@ -209,10 +222,16 @@ Errors have the shape `{"detail": "...", "code": "..."}`. Every response carries
 | `overview:view` · `agents:view` | ✓ | | | | |
 | `workspace:view` | | ✓ | ✓ | ✓ | ✓ |
 | `audit:read` · `sessions:revoke` | ✓ | | | | |
+| `customers:read` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `transactions:read` | | ✓ | ✓ | ✓ | |
+| `support_tickets:read` | | ✓ | | | |
+| `loans:read` | | | ✓ | | ✓ |
+| `kyc_documents:read` | ✓ | | | ✓ | ✓ |
+| `crm_notes:read` | | ✓ | | | |
 
-The role always comes from the database row of the session's user, never from the request. The four
-non-admin roles have identical *server* permissions today because no role-specific endpoints exist yet;
-module permissions will be added with those endpoints.
+The role always comes from the database row of the session's user, never from the request. The data
+permissions (Task 03) only open a dataset; **they grant no field**. Each field still needs an explicit
+`allow` rule in `privacy_policy_rules`. No role has an export permission.
 
 ---
 
@@ -271,6 +290,99 @@ Dashboard task. Until then, every role is denied every field.
 
 ---
 
+## Business-data endpoints (Task 03)
+
+Every business-data response is produced by `app/services/protected_data.py` (`ProtectedDataService`). No
+route queries the business tables directly (checked by review; a unit test asserts that exactly the 12 data routes use the service), and
+another checks every data route for a session and its dataset permission.
+
+**Per request:**
+1. **Session.** No cookie, or an expired or revoked session: 401.
+2. **Dataset permission** (`require_permission`): missing → 403 `forbidden`, audited as `access_denied`.
+3. **Record scope** (`RESOURCES` in the service): a support agent sees tickets assigned to them or unassigned; a
+   loan officer sees loans assigned to them or unassigned. Other permitted roles see every row. A row outside the
+   scope gets the same 404 as a missing row, so ids cannot be probed.
+4. **Field policy and masking** (`PrivacyEngine.protect_query`): the decision is made first, and the SQL `SELECT`
+   then lists **only** the allowed columns. Each value is masked per its rule. Fields without an `allow` rule are
+   left out of the JSON (not `null`). No allowed field at all → 403 `data_access_denied`.
+5. **Audit**: one `data_access` event per request (actor, role, resource, operation, record id, outcome, reason,
+   request id). Never values.
+
+**Responses.** A list returns `{"items": [...], "fields": {"<field>": "<strategy>"}, "limit", "offset", "has_more"}`.
+A single record returns `{"item": {...}, "fields": {...}}`. `fields` tells the client which values are masked.
+Item schemas (`app/schemas/data.py`) are explicit allowlists that reject extra keys.
+
+**Query parameters.** `limit` is 1–100 (default 25) and `offset` is 0–10 000. Each resource has a small set of
+typed equality filters (`customers`: `segment`, `risk_level`; others: `customer_id`, `status` and a type
+field). **Unknown parameters are rejected (422)**, so `?unmask=true`, `?role=admin` or `?fields=…` cannot change
+anything. Filtering on a field requires that field to be visible **unmasked** to the caller, otherwise 403
+`filter_not_permitted`. Looking up by id is treated as a filter on `id`. All values are bound parameters; no
+SQL is built from request text. On these paths, validation errors return
+`{"detail", "code": "invalid_request", "errors": [{loc, msg}]}` without the submitted values.
+
+**Fail closed.** If the policy store fails, the policy is invalid, the database query fails or the audit write
+fails, the response is 503 `data_unavailable` with no data. If masking one value fails, that value becomes
+`[REDACTED]`. Error bodies are fixed strings; they never include SQL, driver messages or values.
+
+**No** write, export, unmask or approval endpoint exists. `PrivacyOperation.EXPORT` is denied by the service
+whatever the rules say.
+
+### Free text: detection and `sanitize`
+
+`app/privacy/detection.py` is a **deterministic baseline, not NER**. It finds:
+- email addresses;
+- phone numbers (`+` country code, or Indian 10-digit mobiles);
+- card numbers (Luhn-validated);
+- Aadhaar-format numbers (Verhoeff-validated, or a pattern match flagged for review);
+- PAN-format values;
+- other 9–19-digit account-like runs;
+- `CUS-…` references.
+
+Each finding has a category, offsets, a match type (`validated` or `pattern`), a confidence, a
+`requires_review` flag and a placeholder. It never holds the matched value. Overlaps resolve deterministically
+(longest span first, then validated before pattern), and Unicode digits, fullwidth forms, Unicode dashes and
+zero-width characters are folded before matching.
+
+It does **not** find names, addresses or dates of birth, and it does not cover every national format.
+
+The strategy `sanitize` (allowed only on text fields) returns the text with every detected span replaced, for
+example `[PHONE]` or `[EMAIL]`. Undetected personal data (such as a name in a note) stays visible, so use it
+only where that residual risk is acceptable. Use `redact`, or no rule at all, otherwise.
+
+Sanitising never changes the stored record. `scan_record()` reports which fields of a record hold personal data:
+schema-classified columns always count, whatever their content, and text columns are also scanned. A trained NER
+model can be added behind the `Detector` interface (`CompositeDetector`); none is bundled and no text is sent to
+an external service.
+
+### Policies: default deny and how to configure them
+
+`privacy_policy_rules` is **empty after migration**, so every data request returns 403 until rules exist. Policy
+administration (API and UI) is a later task. Until then, an administrator with database access adds rules, one
+row per (role, resource, field, operation):
+
+```sql
+-- Example only: decide real rules with the data owner.
+INSERT INTO privacy_policy_rules (role_code, resource, field_name, operation, effect, strategy, reveal_first, reveal_last, description)
+VALUES ('support', 'customers', 'phone', 'read', 'allow', 'phone', NULL, 4, 'Support verifies callers by the last 4 digits');
+```
+
+The engine re-validates every rule on every request: an invalid rule makes the whole request fail closed (503),
+and a role with rules for only some fields gets only those fields. Rules take effect on the next request; nothing
+is cached. The role still needs the dataset permission in `app/auth/permissions.py`.
+
+**Development demo policies** (synthetic data only, never production):
+
+```powershell
+python -m app.privacy.demo_policies --dry-run   # list what would be loaded
+python -m app.privacy.demo_policies             # refuses with APP_ENV=production or a non-empty table
+```
+
+These are 152 `read` rules covering every field of each permitted (role, resource) pair, each labelled
+`DEMO policy (Task 03)…`. They contain no export rule and never unmask account, card or document numbers or
+notes; free text is `sanitize`d. To remove them, delete the rows whose `description` starts with `DEMO policy`.
+
+---
+
 ## Layout
 
 ```
@@ -281,13 +393,15 @@ backend/
 │  ├─ core/                 config (Settings), clock, errors (ApiError), middleware (request id, headers)
 │  ├─ auth/                 passwords (Argon2id), permissions, tokens, service (login/sessions/rate limit),
 │  │                        dependencies (current_session, require_permission, require_csrf), audit writer
-│  ├─ api/routes/           health.py, auth.py, admin.py
+│  ├─ api/routes/           health.py, auth.py, admin.py, data.py (Task 03 business-data reads)
 │  ├─ db/                   base (naming convention, PII tags), session (engine, session scope)
 │  ├─ models/               identity (Role, User), banking (6 tables), security (AuthSession, LoginAttempt, AuditEvent),
 │  │                        privacy (PrivacyPolicyRule)
-│  ├─ privacy/              Task 02: catalog, strategies, policy, repository, engine
+│  ├─ privacy/              Task 02: catalog, strategies, policy, repository, engine; Task 03: detection,
+│  │                        demo_policies (development only)
+│  ├─ services/             Task 03: protected_data (the only path from business tables to a response)
 │  ├─ schemas/              response/request models
 │  └─ seed/                 synthetic generator + insert-only loader + CLI
-├─ alembic/versions/        0001 initial schema · 0002 auth & audit, five approved roles · 0003 privacy rules, data-access audit
+├─ alembic/versions/        0001 initial schema · 0002 auth & audit, five approved roles · 0003 privacy rules, data-access audit · 0004 sanitize strategy
 └─ tests/                   unit tests + tests/mysql (integration, marker "mysql")
 ```

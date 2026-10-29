@@ -22,6 +22,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from app.core.checksums import luhn_complete, luhn_valid, verhoeff_check_digit, verhoeff_valid  # noqa: F401 (re-exported)
 from app.models.enums import (
     CustomerSegment,
     KycDocumentType,
@@ -77,41 +78,6 @@ LAST = ["Sharma", "Gupta", "Iyer", "Nair", "Reddy", "Patel", "Menon", "Kumar", "
 COUNTERPARTIES = ["Lotus Grocers", "Metro Fuel Station", "Sunrise Pharmacy", "City Power Board", "Bluewave Telecom", "Greenleaf Cafe", "Northstar Insurance", "Harbour Electronics", "Saffron Restaurant", "Rapid Rail Tickets", "Self transfer", "Salary - Acme Pvt Ltd", "Rent - Landlord", "School Fees - Vidya Trust"]
 TICKET_SUBJECTS = ["Unable to log in to mobile banking", "Card blocked after failed PIN attempts", "Dispute on card transaction", "Request to update registered phone number", "Statement not received", "UPI payment debited but not credited", "Query on loan EMI amount", "KYC document re-upload request", "Cheque book request", "Address change request"]
 
-_VERHOEFF_D = [[0,1,2,3,4,5,6,7,8,9],[1,2,3,4,0,6,7,8,9,5],[2,3,4,0,1,7,8,9,5,6],[3,4,0,1,2,8,9,5,6,7],[4,0,1,2,3,9,5,6,7,8],[5,9,8,7,6,0,4,3,2,1],[6,5,9,8,7,1,0,4,3,2],[7,6,5,9,8,2,1,0,4,3],[8,7,6,5,9,3,2,1,0,4],[9,8,7,6,5,4,3,2,1,0]]  # fmt: skip
-_VERHOEFF_P = [[0,1,2,3,4,5,6,7,8,9],[1,5,7,6,2,8,3,0,9,4],[5,8,0,3,7,9,6,1,4,2],[8,9,1,6,0,4,3,5,2,7],[9,4,5,3,1,2,6,8,7,0],[4,2,8,6,5,7,3,9,0,1],[2,7,9,3,8,0,6,4,1,5],[7,0,4,6,9,1,3,2,5,8]]  # fmt: skip
-_VERHOEFF_INV = [0, 4, 3, 2, 1, 5, 6, 7, 8, 9]
-
-
-def verhoeff_valid(number: str) -> bool:
-    c = 0
-    for i, ch in enumerate(reversed(number)):
-        c = _VERHOEFF_D[c][_VERHOEFF_P[i % 8][int(ch)]]
-    return c == 0
-
-
-def _verhoeff_check_digit(body: str) -> int:
-    c = 0
-    for i, ch in enumerate(reversed(body)):
-        c = _VERHOEFF_D[c][_VERHOEFF_P[(i + 1) % 8][int(ch)]]
-    return _VERHOEFF_INV[c]
-
-
-def luhn_valid(number: str) -> bool:
-    total = 0
-    for i, ch in enumerate(reversed(number)):
-        d = int(ch)
-        if i % 2 == 1:
-            d = d * 2 - 9 if d * 2 > 9 else d * 2
-        total += d
-    return total % 10 == 0
-
-
-def _luhn_complete(body: str) -> str:
-    for d in "0123456789":
-        if luhn_valid(body + d):
-            return body + d
-    raise AssertionError("unreachable")
-
 
 @dataclass
 class Dataset:
@@ -162,7 +128,7 @@ def generate(n_customers: int = DEFAULT_CUSTOMERS, seed: int = 2026) -> Dataset:
                 "phone": f"+91 {rng.randint(70000, 99999)} {rng.randint(10000, 99999)}",
                 "email": email,
                 "account_number": f"{rng.randint(10**9, 10**10 - 1)}",
-                "card_number": _luhn_complete("400000" + "".join(rng.choice("0123456789") for _ in range(9))),
+                "card_number": luhn_complete("400000" + "".join(rng.choice("0123456789") for _ in range(9))),
                 "balance": _money(rng, 500, hi),
                 "segment": segment.value,
                 "risk_level": rng.choices(list(RiskLevel), weights=[65, 25, 10])[0].value,
@@ -239,7 +205,7 @@ def generate(n_customers: int = DEFAULT_CUSTOMERS, seed: int = 2026) -> Dataset:
             kyc_n += 1
             if dtype is KycDocumentType.AADHAAR:
                 body = str(rng.randint(2, 9)) + "".join(rng.choice("0123456789") for _ in range(10))
-                number = body + str((_verhoeff_check_digit(body) + 1) % 10)  # deliberately invalid checksum
+                number = body + str((verhoeff_check_digit(body) + 1) % 10)  # deliberately invalid checksum
             else:
                 letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
                 number = (

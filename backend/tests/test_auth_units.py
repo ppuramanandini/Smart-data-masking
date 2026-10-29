@@ -82,14 +82,26 @@ def test_unknown_or_retired_roles_get_no_permissions(retired):
 ADMIN_ONLY = {Permission.OVERVIEW_VIEW, Permission.AGENTS_VIEW, Permission.AUDIT_READ, Permission.SESSIONS_REVOKE}
 
 
+# Task 03 dataset read gates per role (fields still need explicit privacy policy rules).
+DATA_READ = {
+    RoleCode.ADMIN: {Permission.CUSTOMERS_READ, Permission.KYC_DOCUMENTS_READ},
+    RoleCode.SUPPORT: {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.SUPPORT_TICKETS_READ,
+                       Permission.CRM_NOTES_READ},
+    RoleCode.ANALYST: {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.LOANS_READ},
+    RoleCode.FRAUD: {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.KYC_DOCUMENTS_READ},
+    RoleCode.LOAN: {Permission.CUSTOMERS_READ, Permission.LOANS_READ, Permission.KYC_DOCUMENTS_READ},
+}  # fmt: skip
+
+
 @pytest.mark.parametrize("role", list(RoleCode))
 def test_role_permission_matrix(role):
     perms = permissions_for(role.value)
     assert Permission.SESSION_READ in perms
     if role is RoleCode.ADMIN:
-        assert ADMIN_ONLY <= perms and Permission.WORKSPACE_VIEW not in perms
+        assert perms == ADMIN_ONLY | {Permission.SESSION_READ} | DATA_READ[role]
+        assert Permission.WORKSPACE_VIEW not in perms
     else:
-        assert perms == {Permission.SESSION_READ, Permission.WORKSPACE_VIEW}
+        assert perms == {Permission.SESSION_READ, Permission.WORKSPACE_VIEW} | DATA_READ[role]
         assert not (ADMIN_ONLY & perms)
 
 

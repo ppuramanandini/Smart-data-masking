@@ -1,6 +1,6 @@
 # NISHJAY — Project Status
 
-_Last updated: 2026-10-29 · Task 02 (deterministic privacy engine), on top of Task 01C (authentication & authorization)_
+_Last updated: 2026-10-29 · Task 03 (privacy protection services), on top of Task 02 (privacy engine) and Task 01C (authentication & authorization)_
 
 | Part | State |
 |---|---|
@@ -8,17 +8,101 @@ _Last updated: 2026-10-29 · Task 02 (deterministic privacy engine), on top of T
 | Authorization | **Server-enforced** for every protected API endpoint, from the role stored for the session's user. Five approved roles: admin, support, analyst, fraud, loan. |
 | CSRF | Per-session token in the `X-CSRF-Token` header on state-changing requests, plus Origin checks. |
 | Audit | `audit_events` table: logins, failures, rate limiting, logout, expiry, invalid sessions, revocations, denials, CSRF/Origin rejections, CLI account changes, and (Task 02) `data_access` decisions of the privacy engine. **Append-only in application code only (not tamper-proof).** |
-| Privacy engine | **Real, tested, not yet used by any endpoint** (Task 02). Backend, role-aware, field-level, default-deny decisions and deterministic masking; rules in MySQL `privacy_policy_rules` (**empty by default = deny everything**). See §0. |
+| Privacy engine | **Real, tested, and used by every business-data endpoint** (Tasks 02–03). Backend, role-aware, field-level, default-deny decisions and deterministic masking; rules in MySQL `privacy_policy_rules` (**empty by default = deny everything**). See §0 and §0.1. |
+| Business-data API | **Real, read-only** (Task 03): `GET /api/v1/{customers,transactions,support-tickets,loans,kyc-documents,crm-notes}[/{id}]`. Every response goes through the protected-data service. With no policy rules every request returns 403. |
 | Frontend | Same design. Login, session restore, logout and expiry go through the API. No passwords or session data in browser storage. Route guards are UX only. |
-| Dashboards / data | **Unchanged and still synthetic.** Admin Overview, Agent Activity Center and Workspace render bundled mock data. **No dashboard or business-data APIs yet, so the privacy engine protects no workflow today.** |
+| Dashboards / data | **Unchanged and still synthetic.** Admin Overview, Agent Activity Center and Workspace render bundled mock data and browser-side masking. **No page calls the new data endpoints yet.** The API is protected; the UI is not yet connected to it. |
 
-> Authentication decides *who* the caller is and *which endpoints* they may call. The privacy engine decides *which fields,
-> in what form* — but only once an endpoint passes data through it. The masking shown in the UI is still a browser-side
-> display of synthetic records (see S-4).
+> Authentication decides *who* the caller is. Dataset permissions decide *which endpoints* they may call, and the
+> record scope decides *which rows*. The privacy engine decides *which fields, in what form*. The masking shown in the
+> UI is still a browser-side display of bundled synthetic records (see S-4).
 
 ---
 
-## 0. Task 02 — Deterministic privacy engine
+## 0. Task 03 — Privacy protection services
+
+### Verification (Windows 11, Python 3.12.5, MySQL 8.0.40, Node 22.6.0, npm 10.8.2)
+
+| Check | Result |
+|---|---|
+| Baseline before Task 03 (commit `a09f800`) | backend `pytest --require-mysql` **581 passed**. Frontend `npm test` **70 passed, 1 failed**: the known flaky `App.routing.test.tsx` › `%s is kept out of admin pages and lands on /workspace` (`App.routing.test.tsx:45`, F-18) on code that Task 03 does not touch. Typecheck and build pass |
+| Backend `pytest --require-mysql` after Task 03 | **780 passed**, 0 failed, no warnings (581 existing + 199 new: 138 unit, 61 MySQL) |
+| Final confirmation re-run (after docstring-only edits) | **Incomplete: environment outage.** The MySQL80 Windows service stopped during the run (cause unknown: its error log needs administrator rights, and this session could not restart the service). 667 passed (603 unit + 64 MySQL), then 115 errors, all `2003 Can't connect to MySQL server`. The unit suite passes (603) on the final code. **Re-run `python -m pytest --require-mysql` after starting MySQL80** |
+| All 581 Task 02 test IDs still present | 581/581 (collected from a worktree of `a09f800` and compared) |
+| Mutation check (7 planted defects): record scope ignored; filter-visibility check skipped; `sanitize` returning raw text; `SELECT` of every column; validation errors echoing input; plaintext instead of mask; service permission check skipped | **All 7 caught** |
+| Migration 0004 on the test DB: upgrade, `alembic check`, guarded downgrade, re-upgrade | Pass |
+| Development DB `nishjay_dev` | **0002 → 0003 → 0004 (head)**, `alembic check`: no drift. Before each step: `mysqldump` backup, restored into the disposable test DB, row counts compared, migration rehearsed on the copy. All existing rows kept (users 1, roles 5, sessions 4, login attempts 6, audit events 10; business tables were and are empty). Backups are outside the repository in `D:\nishjay-task01C-auth-foundation\backups\` |
+| Real server against the dev DB | Starts; `/health/db` ok; data endpoints return 401 without a session; OpenAPI lists the 12 data routes |
+| Frontend after Task 03 (frontend byte-identical to `c36f7dc`) | Full `npm test` **71/71** (one run). Reruns of the F-18 test group alone (`-t "kept out of admin pages"`): run 1, made while the backend suite was running, had **1 failure** (`fraud is kept out of admin pages and lands on /workspace`); run 2 passed 4/4. Still pre-existing load-dependent flakiness (F-18), not fixed. `npm run typecheck` and `npm run build` pass |
+
+### What it is
+
+| Piece | Where |
+|---|---|
+| Protected-data service: dataset permission → record scope → `PrivacyEngine.protect_query` (decide, `SELECT` only allowed columns, mask, one audit event) → typed result | `app/services/protected_data.py` |
+| 12 read-only endpoints (list + by id for 6 resources), explicit response allowlists, strict query models (unknown parameters → 422), bounded pagination | `app/api/routes/data.py`, `app/schemas/data.py` |
+| Dataset permissions per role (they grant no field) | `app/auth/permissions.py` |
+| `PrivacyEngine.protect_query`; reasons `filter_not_permitted`, `data_unavailable`, `not_found` | `app/privacy/engine.py` |
+| Deterministic detection (email, phone, Luhn card, Verhoeff Aadhaar, PAN, account-like runs, `CUS-` refs) and the `sanitize` strategy | `app/privacy/detection.py`, `strategies.py`, `catalog.py` |
+| Migration 0004: `sanitize` strategy (column widened, CHECK replaced) | `alembic/versions/20261029_0004_sanitize_strategy.py` |
+| DEMO policies for local development (refuses production and non-empty tables) | `app/privacy/demo_policies.py` |
+| Luhn/Verhoeff moved out of the seed module so the detector can reuse them | `app/core/checksums.py` |
+
+**Protected resources:** customers, transactions, support tickets, loans, KYC documents and CRM notes. These are
+all six business tables, and no other route reads them. They are protected **at the API**; the UI does not use them yet.
+
+| Dataset | Roles with access (`*:read`) | Record scope |
+|---|---|---|
+| customers | admin, support, analyst, fraud, loan | all rows |
+| transactions | support, analyst, fraud | all rows |
+| support_tickets | support | assigned to the caller, or unassigned |
+| loans | loan, analyst | loan: assigned to the caller, or unassigned; analyst: all rows |
+| kyc_documents | admin, fraud, loan | all rows |
+| crm_notes | support | all rows |
+
+**Fields:** none by default. `privacy_policy_rules` is empty after migration, so every data request returns 403 until a
+data owner adds rules (`backend/README.md` › *Policies*). The development-only DEMO rule set (152 read rules, every
+field of each permitted pair, with no export rules and no unmasked account, card or document numbers or notes) is **not
+loaded** in `nishjay_dev`. No production policy exists.
+
+**How it connects:**
+1. The session identifies the user and their database role.
+2. The dataset permission (`require_permission`) admits the role to the endpoint.
+3. The record scope filters rows in SQL. Out-of-scope ids get the same 404 as missing ones.
+4. The privacy engine decides each field (default deny), and the SQL selects only the allowed columns.
+5. Values are masked per rule; free text under `sanitize` has detected identifiers replaced.
+6. One `data_access` audit event is written per request.
+
+If the policy store, database or audit write fails, the response is 503 with no data. If one value fails to mask,
+that value becomes `[REDACTED]`. A filter on a field the caller cannot see unmasked returns 403, and a lookup by id is
+treated as a filter on `id`. Export is always denied.
+
+### Test expectation updates (intentional)
+
+- **Permission matrix:** `test_role_permission_matrix` and the analyst login body now expect the new `*:read`
+  permissions as exact sets.
+- **Head revision:** 0003 → 0004 (3 tests).
+- **Offline SQL:** `ck_privacy_policy_rules_strategy` is now created twice (0003, then 0004), so 25 unique plus 3
+  re-created CHECKs.
+- **Free-text strategies:** the free-text strategy set gains `sanitize`; the test still asserts "never `partial`" and
+  that `sanitize` is limited to text kinds.
+
+No test was deleted, skipped or weakened.
+
+### Limitations (real)
+
+- The UI still shows bundled mock data with browser-side masking (S-4, F-11). Connecting pages to the API is a later task.
+- Detection is regex plus checksums, **not NER**. Names, addresses and other unstructured personal data inside notes are
+  **not** detected, so `sanitize` leaves them visible (F-19).
+- Policies are managed with SQL or the DEMO loader. There is no policy administration API or UI, and rule changes are
+  not audited (F-17).
+- No export, unmask or two-person approval endpoint exists.
+- Offset pagination is capped at offset 10 000.
+- The `fields` metadata reports the configured strategy even when one value fell back to `[REDACTED]`.
+
+---
+
+## 0.1 Task 02 — Deterministic privacy engine
 
 ### Verification (Windows 11, Python 3.12.5, MySQL 8.0.40, Node 22.6.0, npm 10.8.2)
 
@@ -178,10 +262,14 @@ if the new tables hold data unless `-x allow_data_loss=true` is given.
 | POST | `/api/v1/auth/logout` | session + CSRF (cookie simply cleared if no valid session) |
 | GET | `/api/v1/admin/audit-events` | `audit:read` (admin) |
 | POST | `/api/v1/admin/users/{id}/revoke-sessions` | `sessions:revoke` (admin) + CSRF |
+| GET | `/api/v1/{customers,transactions,support-tickets,loans,kyc-documents,crm-notes}[/{id}]` | `<resource>:read` + record scope + field policy (Task 03, §0) |
 
-Admin: `session:read`, `overview:view`, `agents:view`, `audit:read`, `sessions:revoke`.
-Support / Analyst / Fraud / Loan: `session:read`, `workspace:view`. These four are identical on the server
-today because no role-specific endpoints exist yet; module permissions arrive with those endpoints.
+Admin: `session:read`, `overview:view`, `agents:view`, `audit:read`, `sessions:revoke`, `customers:read`, `kyc_documents:read`.
+Support: `session:read`, `workspace:view`, `customers:read`, `transactions:read`, `support_tickets:read`, `crm_notes:read`.
+Analyst: `session:read`, `workspace:view`, `customers:read`, `transactions:read`, `loans:read`.
+Fraud: `session:read`, `workspace:view`, `customers:read`, `transactions:read`, `kyc_documents:read`.
+Loan: `session:read`, `workspace:view`, `customers:read`, `loans:read`, `kyc_documents:read`.
+Dataset permissions grant no field: each field still needs an explicit policy rule.
 
 A unit test walks every registered route and fails if any non-public route lacks a session check and a
 permission check. A planted unprotected route is detected, which proves the test works.
@@ -256,7 +344,7 @@ New frontend tests also cover: API client (credentials, CSRF only on unsafe meth
 | S-1 | Hard-coded demo passwords in the bundle/login page | **Fixed.** No passwords anywhere in the frontend; the production bundle checked |
 | S-2 | Client-side session (role id in sessionStorage) | **Fixed.** Server-side sessions; storage is ignored (tested, including end-to-end) |
 | S-3 | Authorization only in the browser | **Fixed for the API.** Every protected endpoint checks the session and permission on the server. Frontend pages still render bundled mock data, which anyone can read from the JS bundle (synthetic only) |
-| S-4 | Raw synthetic records in the bundle; masking in the browser | **Partly addressed.** The server-side privacy engine exists and is tested (Task 02), but no endpoint serves business data through it yet, and the UI still masks bundled mock data in the browser |
+| S-4 | Raw synthetic records in the bundle; masking in the browser | **Partly addressed.** The API now serves all business data only through the privacy engine (Task 03), but the UI does not call it yet and still masks bundled mock data in the browser |
 | S-5 | Frontend "hash"/"token" uses unsalted FNV-1a | **Open** (display only) |
 | S-6 | No expiry, rate limiting, CSRF | **Fixed:** idle + absolute expiry, rate limits per account and IP, CSRF token + Origin check |
 | S-7 | `npm audit` advisories (vite/esbuild dev server, react-router) | **Open.** Major upgrades needed; keep the dev server on localhost |
@@ -271,6 +359,8 @@ New frontend tests also cover: API client (credentials, CSRF only on unsafe meth
 | S-16 | **New:** an XSS bug would let script act as the user (CSRF does not protect against XSS; HttpOnly only prevents cookie theft). No CSP yet | Open |
 | S-17 | **New:** no breached/common-password check (length/repetition rules only) | Open |
 | S-18 | **New:** `login_attempts.client_ip` is personal data (kept ≤24 h) | Documented |
+| S-19 | **New (Task 03):** free-text `sanitize` relies on pattern detection; names and other unstructured personal data in notes pass through | Open: use `redact` or no rule where that matters; an NER detector can be added behind `Detector` |
+| S-20 | **New (Task 03):** policy rules are edited with SQL (no admin API); rule changes are not audited, and the runtime account can change them (see S-10) | Open (policy administration task) |
 
 No real credentials exist in the repository or archive. `.env` is git-ignored and excluded. Passwords are
 never logged. The audit-secrets test scans every audit and attempt row for passwords, tokens and typed emails.
@@ -287,4 +377,6 @@ New:
 - **F-15:** client-side navigation between mock pages doesn't call the API, so only real user input (clicks or keys, at most one refresh every 5 minutes) keeps a session alive.
 - **F-16:** offline `alembic upgrade --sql` for 0002 deletes the retired roles without the online safety checks. Use online migrations.
 - **F-17:** ~~policy table deferred~~ — `privacy_policy_rules` added in Task 02 (empty; no admin UI or API yet). The two-key approval / unmask workflow is still deferred.
-- **F-18 (new, pre-existing):** `App.routing.test.tsx` › `loan is kept out of admin pages…` fails intermittently under full-suite load on Windows (seen in 1–2 of 5 full runs; 6/6 when run alone). The test asserts the path right after `settled()`. Frontend code is unchanged since Task 01C.
+- **F-19:** detection covers fixed-shape identifiers only (see `backend/README.md` › *Free text*). Ambiguous digit runs are labelled with a best-guess category and `requires_review`.
+- **F-20:** the frontend still uses `src/data/mock.ts` and `services/masking.ts`; no page calls the Task 03 endpoints.
+- **F-18 (new, pre-existing):** `App.routing.test.tsx` › `<role> is kept out of admin pages…` (seen for `loan` and `fraud`) fails intermittently under full-suite load on Windows (seen in 1–2 of 5 full runs; 6/6 when run alone). The test asserts the path right after `settled()`. Frontend code is unchanged since Task 01C.

@@ -25,6 +25,11 @@ Unicode                     NFC-normalised first; lengths count code points
 ==========================  ===========================================================================
 
 Masks have a fixed length, so the output does not reveal how long the hidden part was.
+
+SANITIZE (Task 03, text fields only) is different: it returns the text with every span the deterministic
+detector recognises (``app.privacy.detection``) replaced by a category placeholder such as ``[EMAIL]``.
+Anything the detector does not recognise (personal names, addresses, ...) stays visible, so policies
+should only use it where that residual risk is acceptable.
 """
 
 from __future__ import annotations
@@ -38,6 +43,7 @@ from typing import Any
 
 from app.models.enums import MaskingStrategy
 from app.models.privacy import MAX_REVEAL
+from app.privacy.detection import sanitize
 from app.privacy.errors import MaskingError
 
 MASK = "••••"
@@ -68,6 +74,7 @@ REVEAL_RULES: dict[MaskingStrategy, RevealRule] = {
     MaskingStrategy.NONE: _NO_REVEAL,
     MaskingStrategy.FULL: _NO_REVEAL,
     MaskingStrategy.REDACT: _NO_REVEAL,
+    MaskingStrategy.SANITIZE: _NO_REVEAL,
     MaskingStrategy.PARTIAL: RevealRule(MAX_REVEAL, MAX_REVEAL, min_total=1),
     MaskingStrategy.EMAIL: RevealRule(1, None),  # first character of the local part, at most
     MaskingStrategy.PHONE: RevealRule(None, 4),
@@ -109,6 +116,10 @@ def apply_strategy(
         return FULL_MASK
     if value is None:
         return None
+    if strategy is MaskingStrategy.SANITIZE:
+        if not isinstance(value, str):
+            raise MaskingError(f"unsupported value type {type(value).__name__} for strategy sanitize")
+        return sanitize(value)
     if strategy is MaskingStrategy.NONE:
         if not isinstance(value, PASSTHROUGH_TYPES) or (isinstance(value, float) and not math.isfinite(value)):
             raise MaskingError(f"unsupported value type {type(value).__name__} for strategy none")

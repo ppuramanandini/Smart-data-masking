@@ -71,6 +71,7 @@ class MaskingStrategy(enum.StrEnum):
     ACCOUNT = "account"  # last characters of an account/card/document number only
     NAME = "name"  # leading characters of each word only
     REDACT = "redact"  # redaction marker
+    SANITIZE = "sanitize"  # Task 03: free text with detected personal data replaced by placeholders
 
 
 class CustomerSegment(enum.StrEnum):

@@ -41,7 +41,10 @@ def test_staff_and_security_tables_are_not_resources():
 def test_every_kind_allows_the_opaque_strategies_and_free_text_never_partial():
     for kind, strategies in KIND_STRATEGIES.items():
         assert {S.NONE, S.FULL, S.REDACT} <= strategies, kind
-    assert KIND_STRATEGIES[FieldKind.FREE_TEXT] == {S.NONE, S.FULL, S.REDACT}
+    # Task 03 added SANITIZE (detected identifiers replaced); free text is still never PARTIAL.
+    assert KIND_STRATEGIES[FieldKind.FREE_TEXT] == {S.NONE, S.FULL, S.REDACT, S.SANITIZE}
+    assert S.PARTIAL not in KIND_STRATEGIES[FieldKind.FREE_TEXT]
+    assert {k for k, s in KIND_STRATEGIES.items() if S.SANITIZE in s} == {FieldKind.TEXT, FieldKind.FREE_TEXT}
     assert CATALOG["crm_notes"]["note_text"].kind is FieldKind.FREE_TEXT
 
 

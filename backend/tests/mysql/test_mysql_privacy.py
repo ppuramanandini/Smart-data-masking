@@ -1,7 +1,7 @@
 """Real MySQL: migration 0003, persisted policy rules, and the privacy engine inside the real app (Task 02).
 
 The probe route below exists ONLY in this test module, to drive the engine through a real login, session
-cookie and request. The application itself has no data endpoint yet. Rules inserted here are test
+cookie and request (the Task 03 endpoints are tested in test_mysql_protected_data.py). Rules inserted here are test
 fixtures; migration 0003 seeds none.
 """
 
@@ -103,7 +103,7 @@ def engine_for(mysql_engine) -> PrivacyEngine:  # noqa: ANN001
 def test_head_has_empty_policy_table_and_new_audit_columns(db):
     assert "privacy_policy_rules" in inspect(db).get_table_names()
     with db.connect() as c:
-        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0003"
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0004"  # Task 03 head
         assert c.execute(text("SELECT COUNT(*) FROM privacy_policy_rules")).scalar_one() == 0  # nothing seeded
     cols = {c["name"]: c for c in inspect(db).get_columns("audit_events")}
     assert {"resource", "operation", "record_id"} <= set(cols)

@@ -25,6 +25,11 @@ apply masking to the ALLOWED fields only, and write one ``data_access`` audit ev
 fails, that field becomes ``REDACTED``; it never falls back to the stored value. If the audit write
 fails, the exception propagates and no data is returned.
 
+``protect_query`` (Task 03) is the same pipeline for data that has not been fetched yet: the decision is
+made first, the caller's ``fetch`` callback receives only the ALLOWED field names (so denied columns are
+never even selected), and the decision never leaves the engine before masking. It also refuses query
+filters on fields the caller may not see unmasked: filtering on a value reveals it.
+
 Audit events carry ids, role, resource, operation, outcome, a reason code and the request id, never
 field values.
 """
@@ -33,7 +38,7 @@ from __future__ import annotations
 
 import enum
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -43,7 +48,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.auth.permissions import permissions_for
 from app.models.enums import AuditEventType, AuditOutcome, MaskingStrategy, PolicyEffect, PrivacyOperation, RoleCode
 from app.privacy.catalog import CATALOG
-from app.privacy.errors import PolicyValidationError
+from app.privacy.errors import PolicyValidationError, PrivacyError
 from app.privacy.policy import IDENTIFIER, PolicyRule, parse_rule, resolve
 from app.privacy.repository import PolicyRepository
 from app.privacy.strategies import REDACTED, apply_strategy
@@ -75,9 +80,20 @@ class Reason(enum.StrEnum):
     POLICY_UNAVAILABLE = "policy_unavailable"
     EVALUATION_ERROR = "evaluation_error"
     MASKING_FAILED = "masking_failed"
+    FILTER_NOT_PERMITTED = "filter_not_permitted"  # Task 03: filter on a field not visible unmasked
+    DATA_UNAVAILABLE = "data_unavailable"  # Task 03: the data store failed while fetching
+    NOT_FOUND = "not_found"  # Task 03: no such record, or outside the caller's record scope
 
 
-FAILURE_REASONS = frozenset({Reason.INVALID_POLICY, Reason.POLICY_UNAVAILABLE, Reason.EVALUATION_ERROR})
+FAILURE_REASONS = frozenset(
+    {Reason.INVALID_POLICY, Reason.POLICY_UNAVAILABLE, Reason.EVALUATION_ERROR, Reason.DATA_UNAVAILABLE}
+)
+
+Fetch = Callable[[tuple[str, ...]], Iterable[Mapping[str, Any]]]
+
+
+class DataUnavailableError(PrivacyError):
+    """``protect_query``'s fetch failed. Already audited; carries no detail from the original error."""
 
 
 @dataclass(frozen=True)
@@ -253,7 +269,7 @@ class PrivacyEngine:
         http_request: Request | None = None,
     ) -> ProtectedResult:
         """Decide, mask one record, audit. Denied fields are absent from the returned record."""
-        return self._protect(principal, request, [record], record_id, http_request)
+        return self._protect(principal, request, lambda _fields: [record], record_id, http_request)
 
     def protect_many(
         self,
@@ -264,32 +280,67 @@ class PrivacyEngine:
         http_request: Request | None = None,
     ) -> ProtectedResult:
         """One decision and one audit event for a batch of records of the same resource."""
-        return self._protect(principal, request, records, None, http_request)
+        return self._protect(principal, request, lambda _fields: records, None, http_request)
+
+    def protect_query(
+        self,
+        principal: Principal,
+        request: AccessRequest,
+        fetch: Fetch,
+        *,
+        filter_fields: Iterable[str] = (),
+        record_id: str | int | None = None,
+        http_request: Request | None = None,
+    ) -> ProtectedResult:
+        """Decide, then fetch (only if allowed, with only the allowed fields), mask and audit once.
+
+        * ``filter_fields``: fields the query will filter on. Each must be allowed with strategy NONE,
+          otherwise the whole request is denied (``filter_not_permitted``) and ``fetch`` is not called.
+        * ``record_id``: a single-record read. No row returned -> ``not_found`` (denied).
+        * ``fetch`` raising -> audited as ``data_unavailable`` and ``DataUnavailableError`` is raised.
+        """
+        return self._protect(principal, request, fetch, record_id, http_request, tuple(filter_fields), query=True)
 
     def _protect(
         self,
         principal: Principal,
         request: AccessRequest,
-        records: Iterable[Mapping[str, Any]],
+        fetch: Fetch,
         record_id: str | int | None,
         http_request: Request | None,
+        filter_fields: tuple[str, ...] = (),
+        *,
+        query: bool = False,
     ) -> ProtectedResult:
         decision = self.evaluate(principal, request)
+        if decision.allowed and filter_fields:
+            visible = {f.field for f in decision.fields if f.allowed and f.strategy is MaskingStrategy.NONE}
+            if not set(filter_fields) <= visible:
+                decision = _deny_all(decision.role, request, Reason.FILTER_NOT_PERMITTED, [f.field for f in decision.fields])
         out: list[dict[str, Any]] = []
         reason = decision.reason
+        fetch_failed = False
         if decision.allowed:
             try:
-                out, failures = self._mask(decision, records)
-                if failures:
-                    reason = Reason.MASKING_FAILED
-            except Exception as exc:  # noqa: BLE001 - e.g. records not iterable / not mappings
-                log.warning("privacy masking error (%s)", type(exc).__name__)
-                decision = _deny_all(decision.role, request, Reason.EVALUATION_ERROR, [f.field for f in decision.fields])
-                out, reason = [], Reason.EVALUATION_ERROR
+                records = fetch(decision.allowed_fields)
+            except Exception as exc:  # noqa: BLE001 - data store down or query failed: return nothing
+                log.warning("privacy fetch error for %s (%s)", decision.resource, type(exc).__name__)
+                records, reason, fetch_failed = [], Reason.DATA_UNAVAILABLE, True
+            if not fetch_failed:
+                try:
+                    out, failures = self._mask(decision, records)
+                    if failures:
+                        reason = Reason.MASKING_FAILED
+                except Exception as exc:  # noqa: BLE001 - e.g. records not iterable / not mappings
+                    log.warning("privacy masking error (%s)", type(exc).__name__)
+                    decision = _deny_all(decision.role, request, Reason.EVALUATION_ERROR, [f.field for f in decision.fields])
+                    out, reason = [], Reason.EVALUATION_ERROR
+                if query and record_id is not None and not out and decision.allowed:
+                    reason = Reason.NOT_FOUND
 
         if reason in FAILURE_REASONS:
             outcome = AuditOutcome.FAILURE
-        elif not decision.allowed:
+        elif not decision.allowed or reason is Reason.NOT_FOUND:
             outcome = AuditOutcome.DENIED
         else:
             outcome = AuditOutcome.SUCCESS
@@ -299,6 +350,8 @@ class PrivacyEngine:
             resource=decision.resource, operation=decision.operation,
             record_id=None if record_id is None else str(record_id),
         )  # fmt: skip
+        if fetch_failed:
+            raise DataUnavailableError("the data store is unavailable")
         return ProtectedResult(decision=decision, records=out, reason=reason)
 
     @staticmethod

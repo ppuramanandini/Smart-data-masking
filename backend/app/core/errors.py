@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 
@@ -31,7 +33,19 @@ class ApiError(Exception):
         self.clear_session_cookie = clear_session_cookie
 
 
-def install_error_handlers(app: FastAPI) -> None:
+def install_error_handlers(app: FastAPI, *, safe_validation_paths: tuple[str, ...] = ()) -> None:
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
+        """Business-data paths (Task 03): ``{detail, code, errors}`` with locations and messages only, never
+        the submitted values. Other paths keep FastAPI's default 422 body unchanged."""
+        if not request.url.path.startswith(safe_validation_paths) or not safe_validation_paths:
+            return await request_validation_exception_handler(request, exc)
+        errors = [{"loc": [str(p)[:64] for p in e.get("loc", ())], "msg": str(e.get("msg", ""))[:200]} for e in exc.errors()[:20]]
+        return JSONResponse(
+            {"detail": "Invalid request parameters.", "code": "invalid_request", "errors": errors},
+            status_code=422, headers={"Cache-Control": "no-store"},
+        )  # fmt: skip
+
     @app.exception_handler(DatabaseNotConfiguredError)
     async def _no_db(_: Request, __: DatabaseNotConfiguredError) -> JSONResponse:
         return JSONResponse(

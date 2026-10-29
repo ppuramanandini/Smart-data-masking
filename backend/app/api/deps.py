@@ -10,11 +10,17 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.db.session import Database
 from app.privacy import PrivacyEngine
+from app.services.protected_data import ProtectedDataService
 
 
 def get_privacy(request: Request) -> PrivacyEngine:
     """The application's privacy engine. Routes that return business data must pass it through this."""
     return request.app.state.privacy
+
+
+def get_protected_data(request: Request) -> ProtectedDataService:
+    """Privacy-protected business-data reads (Task 03): the only way routes reach the business tables."""
+    return request.app.state.protected_data
 
 
 def get_settings_dep(request: Request) -> Settings:

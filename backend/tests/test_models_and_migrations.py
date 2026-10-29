@@ -81,7 +81,8 @@ def _cfg(buf: io.StringIO | None = None) -> Config:
 
 def test_single_linear_head():
     script = ScriptDirectory.from_config(_cfg())
-    assert script.get_heads() == ["0003"]
+    assert script.get_heads() == ["0004"]
+    assert script.get_revision("0004").down_revision == "0003"
     assert script.get_revision("0003").down_revision == "0002"
     assert script.get_revision("0002").down_revision == "0001"
     assert script.get_revision("0001").down_revision is None
@@ -102,13 +103,16 @@ def test_offline_upgrade_renders_mysql_ddl(capsys):
     assert "ENGINE=InnoDB" in sql
     checks = re.findall(r"CONSTRAINT (\w+) CHECK", sql)
     # ck_roles_code is created twice in the script (0001, then narrowed in 0002) and
-    # ck_audit_events_event_type twice (0002, then widened in 0003): unique per final schema.
-    recreated = ("ck_roles_code", "ck_audit_events_event_type")
+    # ck_audit_events_event_type twice (0002, then widened in 0003) and ck_privacy_policy_rules_strategy
+    # twice (0003, then widened in 0004 for 'sanitize'): unique per final schema.
+    recreated = ("ck_roles_code", "ck_audit_events_event_type", "ck_privacy_policy_rules_strategy")
     final = [c for c in checks if c not in recreated]
-    assert len(final) == len(set(final)) == 26 and all(checks.count(c) == 2 for c in recreated)
+    assert len(final) == len(set(final)) == 25 and all(checks.count(c) == 2 for c in recreated)
     assert "INSERT INTO alembic_version (version_num) VALUES ('0001')" in sql
     assert "UPDATE alembic_version SET version_num='0002'" in sql
     assert "UPDATE alembic_version SET version_num='0003'" in sql
+    assert "UPDATE alembic_version SET version_num='0004'" in sql
+    assert "'redact', 'sanitize')" in sql  # 0004: strategy CHECK gains 'sanitize'
     assert "INSERT INTO privacy_policy_rules" not in sql  # no policy is seeded (default deny)
     for code in ("admin", "support", "analyst", "fraud", "loan"):
         assert f"VALUES ('{code}'," in sql  # approved roles provisioned by the migration

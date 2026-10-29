@@ -42,8 +42,8 @@ def test_migration_creates_all_tables_innodb_utf8mb4(mysql_engine):
             text("SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=:db"), {"db": db}
         ).scalar_one()
     assert all(r.ENGINE == "InnoDB" and r.TABLE_COLLATION == "utf8mb4_0900_ai_ci" for r in rows)
-    assert version == "0003"
-    assert checks == 28 and fks == 13  # 0001: 18 / 10; 0002 adds 3 / 3; 0003 adds 7 / 0
+    assert version == "0004"
+    assert checks == 28 and fks == 13  # 0001: 18 / 10; 0002 adds 3 / 3; 0003 adds 7 / 0; 0004 replaces 1 / 0
 
 
 def test_models_match_migrated_schema(mysql_url, mysql_engine):

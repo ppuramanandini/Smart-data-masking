@@ -41,8 +41,8 @@ KIND_STRATEGIES: dict[FieldKind, frozenset[S]] = {
     FieldKind.PHONE: _OPAQUE | {S.PHONE},
     FieldKind.ACCOUNT: _OPAQUE | {S.ACCOUNT},
     FieldKind.CODE: _OPAQUE | {S.PARTIAL},
-    FieldKind.TEXT: _OPAQUE | {S.PARTIAL},
-    FieldKind.FREE_TEXT: _OPAQUE,
+    FieldKind.TEXT: _OPAQUE | {S.PARTIAL, S.SANITIZE},
+    FieldKind.FREE_TEXT: _OPAQUE | {S.SANITIZE},  # SANITIZE: detected identifiers replaced (Task 03)
     FieldKind.NUMBER: _OPAQUE,
     FieldKind.FLAG: _OPAQUE,
     FieldKind.DATETIME: _OPAQUE,
