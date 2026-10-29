@@ -19,7 +19,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from pydantic import ValidationError
-from sqlalchemy import Engine, inspect
+from sqlalchemy import Engine, inspect, text
 
 from datetime import datetime, timedelta
 
@@ -27,12 +27,14 @@ from app.core.clock import Clock
 from app.core.config import BACKEND_DIR, Settings
 from app.db.session import build_engine
 
-KNOWN_TABLES = {
-    "alembic_version", "roles", "users", "customers", "transactions",
-    "support_tickets", "loans", "kyc_documents", "crm_notes",
-    "auth_sessions", "login_attempts", "audit_events",  # Task 01C (migration 0002)
-    "privacy_policy_rules",  # Task 02 (migration 0003)
+_TABLES_0001 = frozenset({"roles", "users", "customers", "transactions", "support_tickets", "loans", "kyc_documents", "crm_notes"})
+_TABLES_0002 = _TABLES_0001 | {"auth_sessions", "login_attempts", "audit_events"}  # Task 01C
+_TABLES_0003 = _TABLES_0002 | {"privacy_policy_rules"}  # Task 02
+# Tables that exist when ``alembic_version`` records each revision (None = base, no tables).
+REVISION_TABLES: dict[str | None, frozenset[str]] = {
+    None: frozenset(), "0001": _TABLES_0001, "0002": _TABLES_0002, "0003": _TABLES_0003, "0004": _TABLES_0003,
 }  # fmt: skip
+KNOWN_TABLES = {"alembic_version"} | _TABLES_0003
 
 _mysql_skipped: list[str] = []
 
@@ -134,9 +136,43 @@ def _assert_only_our_tables(engine: Engine) -> None:
         )
 
 
-def reset_schema(url: str, engine: Engine) -> None:
-    """Bring the dedicated *_test database to a clean, migrated state."""
+def _schema_matches_recorded_revision(engine: Engine) -> bool:
+    with engine.connect() as c:
+        tables = set(inspect(c).get_table_names())
+        revision = None
+        if "alembic_version" in tables:
+            versions = c.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
+            if len(versions) > 1:
+                return False
+            revision = versions[0] if versions else None
+    expected = REVISION_TABLES.get(revision)
+    return expected is not None and tables - {"alembic_version"} == expected
+
+
+def _drop_project_tables(engine: Engine) -> None:
+    """Drop this project's tables from the *_test database (never anything else)."""
     _assert_only_our_tables(engine)
+    with engine.begin() as c:
+        existing = set(inspect(c).get_table_names()) & KNOWN_TABLES
+        c.exec_driver_sql("SET FOREIGN_KEY_CHECKS = 0")
+        try:
+            for table in sorted(existing):
+                c.exec_driver_sql(f"DROP TABLE `{table}`")  # names come from KNOWN_TABLES, not from the database
+        finally:
+            c.exec_driver_sql("SET FOREIGN_KEY_CHECKS = 1")
+
+
+def reset_schema(url: str, engine: Engine) -> None:
+    """Bring the dedicated *_test database to a clean, migrated state.
+
+    MySQL DDL is not transactional: a migration interrupted part-way (for example by the server stopping)
+    leaves tables created or dropped while ``alembic_version`` still names the old revision, and replaying
+    the downgrade then fails ("Unknown table"). Only in that case are this project's tables dropped
+    directly; a consistent schema still goes through every downgrade, so downgrade bugs keep failing.
+    """
+    _assert_only_our_tables(engine)
+    if not _schema_matches_recorded_revision(engine):
+        _drop_project_tables(engine)
     command.downgrade(alembic_config(url, allow_data_loss=True), "base")
     command.upgrade(alembic_config(url), "head")
 
