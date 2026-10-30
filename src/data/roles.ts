@@ -14,6 +14,7 @@ export type Permission =
   | 'datasets:manage' | 'policies:manage' | 'users:manage' // Task 04: Admin data management
   | 'support:work' // Task 05: Customer Support workspace
   | 'support_tasks:manage' | 'access_requests:approve' // Task 05: Admin assignments and dual-approval decisions
+  | 'analyst:work' | 'analyst:query' | 'analyst:export' | 'analyst:save_queries' // Task 06: Data Analyst workspace
 
 export interface NavItem {
   to: string
@@ -64,6 +65,15 @@ export const ADMIN: RoleDef = {
 
 const ws: NavItem[] = [{ to: '/workspace', label: 'Workspace', permission: 'workspace:view' }]
 
+/** Task 06: the Data Analyst workspace — exactly these five sections, in this order. */
+export const ANALYST_NAV: NavItem[] = [
+  { to: '/analyst/overview', label: 'Overview', permission: 'analyst:work' },
+  { to: '/analyst/records', label: 'Customer Records', permission: 'analyst:work' },
+  { to: '/analyst/masking', label: 'Masking & Access', permission: 'analyst:work' },
+  { to: '/analyst/assistant', label: 'AI Assistant', permission: 'analyst:work' },
+  { to: '/analyst/activity', label: 'Notifications & Activity', permission: 'analyst:work' },
+]
+
 /** Task 05: the Customer Support workspace — exactly these six sections, in this order. */
 export const SUPPORT_NAV: NavItem[] = [
   { to: '/support/overview', label: 'Overview', permission: 'support:work' },
@@ -89,9 +99,9 @@ export const ROLES: RoleDef[] = [
     label: 'Data Analyst',
     blurb: 'Natural-language queries on masked data, inference firewall.',
     email: 'analyst@nishjay.demo',
-    home: '/workspace',
-    nav: ws,
-    modules: ['NL query → allowlisted SQL', 'Masked results & CSV export', 'Inference firewall', 'TRUE/FALSE condition checker (simulated)'],
+    home: '/analyst/overview',
+    nav: ANALYST_NAV,
+    modules: ['Natural language and SQL queries', 'Masked results, charts and exports', 'Small-group protection', 'Saved queries', 'Privacy-preserving AI assistant'],
   },
   {
     id: 'fraud',

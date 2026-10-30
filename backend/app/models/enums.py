@@ -47,6 +47,11 @@ class AuditEventType(enum.StrEnum):
     ACCESS_REVOKED = "access_revoked"
     ACCESS_EXPIRED = "access_expired"
     AI_REQUEST = "ai_request"  # privacy gateway run; reason = mode:status
+    # Task 06: Data Analyst workspace. Reason codes only; never SQL text, literals or result values.
+    QUERY_RUN = "query_run"  # outcome success / denied / failure; reason = status:code; record_id = run id
+    QUERY_SAVED = "query_saved"  # reason created / updated / deleted; record_id = saved query id
+    DATA_EXPORT = "data_export"  # reason format:status; record_id = export id
+    VISUALIZATION = "visualization"  # reason chart type; record_id = run id
 
 
 class AuditOutcome(enum.StrEnum):
@@ -216,6 +221,12 @@ class NotificationCategory(enum.StrEnum):
     ACCESS_EXPIRED = "access_expired"  # (requester) grant expired or revoked
     BLIND_CHECK = "blind_check"
     DENIED = "denied"  # a protected operation was denied by policy
+    # Task 06 (analyst)
+    QUERY_RESULT = "query_result"  # a query completed, failed or was blocked
+    EXPORT = "export"  # an export completed or was denied
+    INFERENCE_RISK = "inference_risk"  # small groups were suppressed from an aggregate
+    SAVED_QUERY = "saved_query"  # a saved query can no longer run under the current policy
+    SOURCE_DOWN = "source_down"  # the data source was unavailable
 
 
 class NotificationLink(enum.StrEnum):
@@ -223,6 +234,8 @@ class NotificationLink(enum.StrEnum):
     TASK = "task"
     CUSTOMER = "customer"
     ACCESS_REQUEST = "access_request"
+    QUERY_RUN = "query_run"  # Task 06
+    SAVED_QUERY = "saved_query"  # Task 06
 
 
 class AccessRequestStatus(enum.StrEnum):
@@ -236,3 +249,28 @@ class AccessRequestStatus(enum.StrEnum):
 class ApprovalDecision(enum.StrEnum):
     APPROVE = "approve"
     REJECT = "reject"
+
+
+class QueryMode(enum.StrEnum):
+    """Task 06: how an analyst query was produced."""
+
+    SQL = "sql"
+    NATURAL_LANGUAGE = "natural_language"
+    SAVED = "saved"
+
+
+class QueryRunStatus(enum.StrEnum):
+    SUCCEEDED = "succeeded"
+    DENIED = "denied"  # rejected by validation or policy (nothing executed)
+    FAILED = "failed"  # executed but failed (timeout, data source unavailable)
+
+
+class ExportFormat(enum.StrEnum):
+    CSV = "csv"
+    XLSX = "xlsx"
+
+
+class ExportStatus(enum.StrEnum):
+    COMPLETED = "completed"
+    DENIED = "denied"
+    FAILED = "failed"

@@ -106,6 +106,9 @@ class Rule:
     input_label: str | None
     evaluate: Callable[[Connection, int, str | None], bool]
     active: bool = True
+    # Roles that may run the rule. Rules taking an input stated by the customer are for support conversations only:
+    # for an analyst they would be an oracle for guessing stored values.
+    roles: frozenset[str] = frozenset({"support"})
 
     def public(self) -> dict[str, Any]:
         return {"id": self.id, "version": self.version, "name": self.name, "description": self.description,
@@ -122,7 +125,7 @@ RULES: dict[str, Rule] = {
         Rule("email_match", 1, "Email address matches", "TRUE if the email address the customer states is the registered one (case-insensitive).",
              "customers", Permission.CUSTOMERS_READ, "email", "Email address stated by the customer", _email_match),
         Rule("card_on_file", 1, "Card on file", "TRUE if a card number is registered for the customer.",
-             "customers", Permission.CUSTOMERS_READ, None, None, _card_on_file),
+             "customers", Permission.CUSTOMERS_READ, None, None, _card_on_file, roles=frozenset({"support", "analyst"})),
         Rule("kyc_verified", 1, "KYC verified", "TRUE if at least one of the customer's KYC documents has status 'verified'.",
              "customers", Permission.CUSTOMERS_READ, None, None, _kyc_verified),
     )  # fmt: skip
@@ -142,11 +145,11 @@ class BlindCheckService:
 
     def rules(self, principal: Principal) -> list[dict[str, Any]]:
         perms = permissions_for(principal.role)
-        return [r.public() for r in RULES.values() if r.active and r.permission in perms]
+        return [r.public() for r in RULES.values() if r.active and r.permission in perms and principal.role in r.roles]
 
     def run(self, principal: Principal, rule_id: str, customer_id: int, value: str | None, request: Request | None) -> dict[str, Any]:
         rule = RULES.get(rule_id)
-        if rule is None or not rule.active or rule.permission not in permissions_for(principal.role):
+        if rule is None or not rule.active or rule.permission not in permissions_for(principal.role) or principal.role not in rule.roles:
             raise Forbidden("rule_not_permitted", detail="That verification rule is not available to you.")
         if rule.input == "digits4" and not (value and _DIGITS4.fullmatch(value)):
             raise InvalidInput("invalid_input", errors=[{"loc": ["value"], "code": "format", "message": "exactly 4 digits"}])
@@ -158,8 +161,11 @@ class BlindCheckService:
         audit_base = {"request": request, "actor_user_id": principal.user_id, "actor_role": principal.role,
                       "resource": rule.resource, "operation": "verify", "record_id": str(customer_id)}  # fmt: skip
         with self.engine.begin() as conn:
-            if not customer_in_scope(conn, principal.user_id, customer_id):
-                raise NotFound("record_not_in_scope", detail="Customer not found among the customers assigned to you.")
+            if principal.role == "support":
+                if not customer_in_scope(conn, principal.user_id, customer_id):
+                    raise NotFound("record_not_in_scope", detail="Customer not found among the customers assigned to you.")
+            elif conn.execute(select(C.id).where(C.id == customer_id)).first() is None:  # analyst: dataset scope (all rows)
+                raise NotFound("record_not_in_scope", detail="Customer not found in your data scope.")
             mine = (A.actor_user_id == principal.user_id, A.event_type == AuditEventType.BLIND_CHECK.value)
             recent = conn.execute(select(func.count()).where(*mine, A.occurred_at >= now - timedelta(minutes=10))).scalar_one()
             same = conn.execute(

@@ -56,7 +56,7 @@ from app.services.workspace_errors import InvalidInput, RateLimited
 
 log = logging.getLogger("nishjay.ai")
 
-MODES = ("explain", "analyze", "draft_email")
+MODES = ("explain", "analyze", "draft_email", "explain_sql", "explain_result", "sql")  # last three: Task 06 (analyst)
 MAX_PROMPT = 4000
 MAX_PER_10_MIN = 20
 A = AuditEvent.__table__.c
@@ -159,6 +159,10 @@ SYSTEM = {
     "explain": "You are the NISHJAY privacy-preserving assistant for bank customer-support staff. Explain clearly and briefly.",
     "analyze": "You are the NISHJAY privacy-preserving assistant for bank customer-support staff. Analyse only the information given; say when it is not enough.",
     "draft_email": "You are the NISHJAY privacy-preserving assistant. Write a short, polite email draft from the bank's support team to the customer, with a greeting and a sign-off from 'NISHJAY Customer Support'.",
+    # Task 06 (analyst). Results and schemas in the context were produced by the server; the model must not invent data.
+    "explain_sql": "You are the NISHJAY privacy-preserving assistant for data analysts. Explain what the SQL query does in plain language. Do not claim it was run.",
+    "explain_result": "You are the NISHJAY privacy-preserving assistant for data analysts. Explain and summarise ONLY the query results given (already masked by policy). Point out trends and suitable chart types. Never invent rows or values.",
+    "sql": "You translate an analyst's request into ONE MySQL SELECT statement over the permitted schema given. Use only the listed tables and columns; use only COUNT, SUM, AVG, MIN, MAX, DATE, YEAR, MONTH; no subqueries, CTEs, UNION or comments. Reply with the SQL only.",
 }
 RULES_TEXT = (
     " The text contains placeholders such as [PERSON_1] or [CARD_1] that stand for withheld personal data. Copy any placeholder"
@@ -277,8 +281,11 @@ class AiGateway:
 
     def run(
         self, principal: Principal, *, mode: str, prompt: str, table: str | None, record_id: int | None,
-        request: Request | None, detector: Detector = DEFAULT_DETECTOR,
+        request: Request | None, detector: Detector = DEFAULT_DETECTOR, server_context: str | None = None,
     ) -> dict[str, Any]:  # fmt: skip
+        """``server_context`` (Task 06) is text the SERVER built from data it already masked (a query result, the
+        permitted schema, a validated SQL statement). It is never taken from the request body and is tokenised like
+        the prompt."""
         if mode not in MODES:
             raise InvalidInput("invalid_mode")
         if not prompt.strip() or len(prompt) > MAX_PROMPT:
@@ -302,6 +309,8 @@ class AiGateway:
                 context = self._context_text(principal, table, record_id, request)
             except DataAccessError as exc:
                 raise InvalidInput("context_not_available", detail="That record is not available to you, so it cannot be used as context.") from exc
+        if server_context:
+            context = (context + "\n\n" if context else "") + server_context[:6000]
         run = _Run()
         result = self._pipeline(run, mode, _normalize(prompt + ("\n\n" + context if context else "")), detector)
         outcome = AuditOutcome.SUCCESS if result["status"] in ("completed", "model_unavailable") else AuditOutcome.FAILURE
@@ -384,7 +393,15 @@ class AiGateway:
         run.stage("validate").status = "done"
         run.stage("validate").detail = "; ".join(warnings) or "placeholders intact, no new identifiers"
 
-        # 5: restore what a reviewed draft may contain.
+        # 5: restore what a reviewed draft may contain. Generated SQL (mode "sql") is never restored: personal data
+        # must not flow back into a query; the analyst adds filter values in the editor if the policy allows them.
+        if mode == "sql":
+            run.stage("restore").status = "skipped"
+            run.stage("restore").detail = "placeholders kept: generated SQL never receives restored personal data"
+            run.stage("ready").status = "done"
+            run.stage("ready").detail = "SQL for review: it is validated by the query service before anything runs"
+            mapping.clear()
+            return base | {"status": "completed", "output": checked, "warnings": warnings}
         restored = TOKEN.sub(lambda m: restore_value(*mapping[m.group(0)]), checked)
         masked_kinds = sorted({TOKEN_LABEL[c].lower() for t, (c, _) in mapping.items() if c not in ("person", Category.CUSTOMER_REF.value) and t in checked})
         run.stage("restore").status = "done"

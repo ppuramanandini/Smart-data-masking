@@ -84,6 +84,13 @@ export interface ApiOptions {
   contentType?: string
   query?: Query
   signal?: AbortSignal
+  /** Task 06: return the body as a file download ({ blob, filename }) instead of parsing JSON. Errors stay JSON. */
+  download?: boolean
+}
+
+export interface Download {
+  blob: Blob
+  filename: string
 }
 
 export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
@@ -108,6 +115,11 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   }
 
   if (res.status === 204) return undefined as T
+  if (options.download && res.ok) {
+    const disposition = res.headers.get('Content-Disposition') ?? ''
+    const name = /filename="([A-Za-z0-9_.-]+)"/.exec(disposition)?.[1] ?? 'nishjay_export'
+    return { blob: await res.blob(), filename: name } as T
+  }
   let data: unknown = null
   const text = await res.text()
   if (text) {

@@ -1,6 +1,6 @@
 # NISHJAY — Project Status
 
-_Last updated: 2026-10-30 · Task 05 (Customer Support Agent workspace), on top of Task 04 / Stage B Prompt 2 (Admin dashboard integration) and Prompt 1 (Admin backend foundation), Task 03 (privacy protection services), Task 02 (privacy engine) and Task 01C (authentication & authorization)_
+_Last updated: 2026-10-30 · Task 06 (Data Analyst workspace + Support theme alignment), on top of Task 05 (Customer Support Agent workspace), Task 04 / Stage B Prompt 2 (Admin dashboard integration) and Prompt 1 (Admin backend foundation), Task 03 (privacy protection services), Task 02 (privacy engine) and Task 01C (authentication & authorization)_
 
 | Part | State |
 |---|---|
@@ -12,7 +12,7 @@ _Last updated: 2026-10-30 · Task 05 (Customer Support Agent workspace), on top 
 | Privacy engine | **Real, tested, and used by every business-data endpoint** (Tasks 02–03). Backend, role-aware, field-level, default-deny decisions and deterministic masking; rules in MySQL `privacy_policy_rules` (**empty by default = deny everything**). See §0.2 and §0.3; administered through the Admin API and Policy Studio since Task 04 (§0, §0.1). |
 | Business-data API | **Real, read-only** (Task 03): `GET /api/v1/{customers,transactions,support-tickets,loans,kyc-documents,crm-notes}[/{id}]`. Every response goes through the protected-data service. With no policy rules every request returns 403. |
 | Frontend | Same design. Login, session restore, logout and expiry go through the API. No passwords or session data in browser storage. Route guards are UX only. |
-| Dashboards / data | **Admin pages: real backend data** (Overview, Datasets, PII Discovery, Policy Studio, Users & Roles, Access Requests, Audit History, and since Task 05 Access Approvals and Support Assignments). **Customer Support workspace: real** (Task 05, §0): six sections on `/api/v1/support`. **Still synthetic:** the Agent Activity Center, the admin's mock assistant panel, the login hero samples and the analyst / fraud / loan workspaces. |
+| Dashboards / data | **Admin pages: real backend data** (Overview, Datasets, PII Discovery, Policy Studio, Users & Roles, Access Requests, Audit History, and since Task 05 Access Approvals and Support Assignments). **Customer Support workspace: real** (Task 05): six sections on `/api/v1/support`. **Data Analyst workspace: real** (Task 06, §0): five sections on `/api/v1/analyst`. **Still synthetic:** the Agent Activity Center, the admin's mock assistant panel, the login hero samples and the fraud / loan workspaces. |
 
 > Authentication decides *who* the caller is. Dataset permissions decide *which endpoints* they may call, and the
 > record scope decides *which rows*. The privacy engine decides *which fields, in what form*. The masking shown in the
@@ -20,7 +20,71 @@ _Last updated: 2026-10-30 · Task 05 (Customer Support Agent workspace), on top 
 
 ---
 
-## 0. Task 05 — Customer Support Agent workspace
+## 0. Task 06 — Data Analyst workspace + Support theme alignment
+
+### Verification (Windows 11, Python 3.12.5, MySQL 8.0.40, Node 22.6.0, npm 10.8.2)
+
+| Check | Result |
+|---|---|
+| Start | branch `task06-data-analyst-workspace` created from `76a5cc7` (Task 05, clean tree); `main` (`57c77af`) untouched |
+| Backend `pytest --require-mysql` (final run, after the last change) | **1212 passed**, 0 failed, 0 errors, exit 0, 13 min 58 s (1096 + 116 new: 83 unit SQL/export/inventory, 33 MySQL) |
+| Earlier full run | 1 failed, 1211 passed: `test_mysql_auth.py::test_correct_login_sets_httponly_session_cookie` still expected the analyst's old permission list (updated) |
+| Defects found while testing | `GET /overview?days=…` rejected every value (a `Literal[7, 30, 90]` query parameter is not coerced from text; now an integer 1–90) |
+| Frontend `npm test` | **150/150** on three consecutive runs (127 + 21 analyst + 2 design-system tests) |
+| `npm run typecheck` · `npm run build` | Pass · pass (existing >500 kB chunk warning only) |
+| Live e2e (`npm run test:e2e`): frontend API clients → Vite proxy → FastAPI (`APP_ENV=test`) → MySQL `nishjay_test` | **23/23** (Admin 8, Analyst 7, Support 8). First attempt: 22/23 — the analyst e2e's own policy set-up lacked a rule for `transactions.customer_id`, so its JOIN was (correctly) denied; rule added |
+| Development DB backup | `D:\nishjay-task01C-auth-foundation\backups\nishjay_dev_rev0006_20261030_082648.sql` (52,511 bytes, 20 tables, "Dump completed" marker, tables in dump = live tables). Not restore-tested (the upgrade from 0006 with data kept is covered by `test_mysql_migration_0007`) |
+| `nishjay_dev` migration | `0006 → 0007 (head)`, `alembic check`: no drift; every existing row count unchanged (users 2, audit 39, sessions 14, login attempts 13, notifications 1, business tables and policy rules 0); three new tables empty. No synthetic data, policy, user or role was added |
+| `git diff --check`; secret / forbidden-file scan | Clean |
+
+### What it is
+
+| Piece | Where |
+|---|---|
+| Strict SQL parser (allowlisted grammar → AST, canonical rendering) | `app/analyst/sqlguard.py` |
+| Planner: tables, columns and current policy on every run, record scope, unmasked-only computation, bound literals, small-group threshold in SQL, row cap, `MAX_EXECUTION_TIME`, masking | `app/analyst/planner.py` |
+| Deterministic NL → SQL fallback (labelled; small set of phrasings) | `app/analyst/nl.py` |
+| CSV / XLSX writers (formula-injection safe, stdlib) | `app/analyst/exporters.py` |
+| Service: run / validate / format, history, rerun, charts, exports, saved queries, NL, assistant context, overview, distribution, activity | `app/services/analyst.py` |
+| Routes (30) | `app/api/routes/analyst.py`, schemas `app/schemas/analyst.py` |
+| Migration **0007** (additive, guarded downgrade) | `alembic/versions/20261030_0007_analyst_workspace.py`, `app/models/analyst.py` |
+| Permissions `analyst:work`, `analyst:query`, `analyst:export`, `analyst:save_queries` (analyst only; the analyst no longer has `workspace:view`) | `app/auth/permissions.py` |
+| Reused Task 05 services, generalised by role: temporary access (analysts: dataset scope; `loans` allowed), blind checks (rules declare roles; analysts get only `card_on_file`), AI gateway (modes `explain_sql`, `explain_result`, `sql`; server-built context only; SQL mode never restores placeholders) | `app/services/access_requests.py`, `blind_check.py`, `ai_gateway.py` |
+| Frontend: five analyst sections, SQL editor (highlighting without a dependency), result grid, charts, exports, saved queries, history, record drawer; shared assistant / access-request components parameterised by role | `src/pages/analyst/*`, `src/components/SqlEditor.tsx`, `src/services/analyst.ts` |
+| **Theme:** the Support navy/teal token overrides and colours were removed; Support and Analyst use the Admin dashboard's tokens exactly (`.theme-workspace` is layout-only). Admin CSS above the Task 05 block is unchanged | `src/styles/global.css`, `src/styles/theme.test.ts` |
+
+### Test expectation updates (intentional)
+
+Head 0006 → 0007 (`HEAD_REVISION`, linear head, offline SQL, `test_mysql_migration_0006` now asserts `HEAD_REVISION`);
+tables +3, CHECKs 48 → 54, FKs 30 → 35; offline unique CHECKs 45 → 48 with four constraints re-created; analyst
+permission set (matrix and the exact login list in `test_mysql_auth`); `test_no_unmask_export_or_write_route_exists`
+now allows exactly one export route — under `/api/v1/analyst`, POST, with `analyst:export` and CSRF — plus the export
+history list, and still forbids unmask routes and non-GET data routes; the routing test for "non-admin workspace" uses
+the fraud role (the analyst moved to `/analyst/*`); the Admin e2e expects schema revision `0007`. No test was removed
+or skipped.
+
+### Limitations (real)
+
+* **No AI model is configured** (`GROQ_API_KEY` unset): natural language uses the labelled deterministic fallback (only a
+  few phrasings); the assistant reports "model not configured". The model path is tested only with recording fakes and
+  a stubbed HTTP client — no real external request was made.
+* The SQL subset is deliberately small: no subqueries, CTEs, UNION, window functions, CASE, arithmetic or string
+  functions, RIGHT/FULL/CROSS joins. Rejected rather than weakened.
+* Small-group protection is a fixed threshold (5) per group. Differencing across queries is limited because every
+  filter / group / aggregate column must already be visible unmasked to the analyst, but there is no query-auditing
+  model beyond that, rate limits and the inference-risk notifications.
+* Result-grid sorting and filtering run in the browser on the already-masked rows of one result (≤ 1000 rows).
+* Temporary grants apply only to the record-detail view, never to SQL results or exports.
+* "Saved query invalidated" notifications are created when an invalid saved query is run (the list shows validity
+  under the current policy at any time); there is no push at the moment an administrator changes a policy.
+* `nishjay_dev` has no business data and no analyst policy rules, so the analyst pages show honest zero / "no policy"
+  states until an administrator imports data and adds rules (read and, separately, export rules).
+* Visual theme alignment is verified by stylesheet tests and component tests; no browser screenshots or browser
+  automation were run.
+
+---
+
+## 0.00 Task 05 — Customer Support Agent workspace
 
 ### Verification (Windows 11, Python 3.12.5, MySQL 8.0.40, Node 22.6.0, npm 10.8.2)
 

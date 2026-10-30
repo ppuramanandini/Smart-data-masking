@@ -33,7 +33,7 @@ export const DEFAULT_ACCOUNTS: FakeAccount[] = [
 const PERMS: Record<string, string[]> = {
   admin: ['access_requests:approve', 'agents:view', 'audit:read', 'datasets:manage', 'overview:view', 'policies:manage', 'session:read', 'sessions:revoke', 'support_tasks:manage', 'users:manage'],
   support: ['session:read', 'support:work'],
-  analyst: ['session:read', 'workspace:view'],
+  analyst: ['analyst:export', 'analyst:query', 'analyst:save_queries', 'analyst:work', 'session:read'],
   fraud: ['session:read', 'workspace:view'],
   loan: ['session:read', 'workspace:view'],
 }

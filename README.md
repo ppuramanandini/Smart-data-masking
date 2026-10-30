@@ -7,21 +7,23 @@ HttpOnly session cookies, CSRF protection, rate limiting, server-side permission
 integrated with the backend and MySQL**: every Admin page (Overview, Datasets, PII Discovery, Policy Studio, Users &
 Roles, Access Requests, Audit History) reads and writes through `/api/v1/admin`, and the server enforces every
 permission. **Task 05: the Customer Support Agent workspace is fully integrated** (six sections under `/support/*`,
-navy/teal theme scoped to that role): assignments, notes, masked records, blind checks, dual-approval temporary
+same green design tokens as the Admin dashboard since Task 06): assignments, notes, masked records, blind checks, dual-approval temporary
 access (with the Admin pages Access Approvals and Support Assignments) and a privacy-preserving AI assistant, all
 through `/api/v1/support`. Still synthetic or simulated: the **Agent Activity Center**, the admin's mock assistant
-panel and the analyst / fraud / loan workspaces. See `PROJECT_STATUS.md`.
+panel and the fraud / loan workspaces. **Task 06: the Data Analyst workspace is fully integrated** (five sections under
+`/analyst/*`): validated read-only SQL and natural-language queries, server-side masking, small-group protection, charts,
+CSV/Excel exports, saved queries, temporary access and the AI assistant, all through `/api/v1/analyst`. See `PROJECT_STATUS.md`.
 
 ## Tests
 
 ```bash
-npm test             # unit/component tests (Vitest + RTL); in-memory API fakes in src/test/fakeAdmin.ts and fakeSupport.ts
+npm test             # unit/component tests (Vitest + RTL); in-memory API fakes in src/test/fakeAdmin.ts, fakeSupport.ts and fakeAnalyst.ts
 npm run typecheck
 npm run build
 npm run test:e2e     # LIVE: the frontend's API client against real FastAPI + the MySQL *_test database (see below)
 ```
 
-The live e2e checks (`src/e2e/admin.e2e.ts`, `src/e2e/support.e2e.ts`) need three terminals and NEVER use `nishjay_dev`:
+The live e2e checks (`src/e2e/admin.e2e.ts`, `analyst.e2e.ts`, `support.e2e.ts`) need three terminals and NEVER use `nishjay_dev`:
 
 ```bash
 # backend/ : reset the *_test database, create synthetic e2e accounts, then serve it on 127.0.0.1:8010 (APP_ENV=test)
@@ -65,7 +67,12 @@ There are **no built-in passwords**. Accounts are created by an administrator wi
 | `/support/masking` | Support: Effective Masking (read-only) and Access Requests (form, status cards, approvals, countdown) |
 | `/support/assistant` | Support: AI assistant (Explain / Analyze / Draft Email), real Privacy Processing stages, copy / edit / review; no send |
 | `/support/activity` | Support: persisted notifications (read state) and My Activity (own audit events) |
-| `/workspace` | Analyst / fraud / loan workspace: that role's masking policy + masked sample table (still synthetic) |
+| `/analyst/overview` | Analyst (Task 06): KPIs, data volume and query activity charts, distribution of an unmasked category, recent queries, Quick Analysis |
+| `/analyst/records` | Analyst: schema explorer, Natural Language / SQL editor (highlighting, validate, format, run), masked result grid, Visualize, CSV / Excel, saved queries, history, record drawer |
+| `/analyst/masking` | Analyst: Effective Masking (query / aggregate / export permissions) and Access Requests |
+| `/analyst/assistant` | Analyst: AI assistant (Explain, Analyze, Explain SQL, Explain result) through the privacy gateway |
+| `/analyst/activity` | Analyst: notifications and My Activity (date, action, source, outcome, search) |
+| `/workspace` | Fraud / loan workspace: that role's masking policy + masked sample table (still synthetic) |
 
 Shell (sidebar, search, notifications) and the AI assistant button/panel are on every authenticated page.
 

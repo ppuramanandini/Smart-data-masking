@@ -231,8 +231,9 @@ Errors have the shape `{"detail": "...", "code": "..."}`. Every response carries
 |---|:-:|:-:|:-:|:-:|:-:|
 | `session:read` | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `overview:view` · `agents:view` | ✓ | | | | |
-| `workspace:view` | | | ✓ | ✓ | ✓ |
+| `workspace:view` | | | | ✓ | ✓ |
 | `support:work` (Task 05) | | ✓ | | | |
+| `analyst:work` · `analyst:query` · `analyst:export` · `analyst:save_queries` (Task 06) | | | ✓ | | |
 | `audit:read` · `sessions:revoke` | ✓ | | | | |
 | `datasets:manage` · `policies:manage` · `users:manage` (Task 04) | ✓ | | | | |
 | `support_tasks:manage` · `access_requests:approve` (Task 05) | ✓ | | | | |
@@ -577,6 +578,73 @@ and customer references as typed; email, phone, card, account, Aadhaar and PAN o
 never restored) → a draft for human review. **Without a key** nothing leaves the server: `explain`/`analyze` return
 `model_unavailable`; `draft_email` uses a clearly labelled local template. No email service exists, so nothing can
 be sent. One `ai_request` audit event per run (mode and status only); 20 runs per 10 minutes per user.
+
+---
+
+## Data Analyst workspace (Task 06)
+
+Prefix `/api/v1/analyst`. Only the **analyst** role holds `analyst:work` (read the workspace), `analyst:query` (validate,
+run, visualise, generate SQL), `analyst:export` (CSV / Excel) and `analyst:save_queries`. Writes need the CSRF token and a
+trusted Origin; 422 bodies never echo SQL or prompts. Migration **0007** adds `analyst_saved_queries`,
+`analyst_query_runs` and `analyst_exports` (created empty), four audit event types, five notification categories and
+two link types, and lets temporary access requests name `loans`.
+
+### SQL security architecture
+
+The SQL text an analyst writes (or a model generates) is **never sent to MySQL**:
+
+1. `app/analyst/sqlguard.py` tokenises and parses it with a recursive-descent parser that accepts only an allowlisted
+   grammar: `SELECT [DISTINCT] … FROM t [alias] [[INNER|LEFT] JOIN t ON a = b] [WHERE …] [GROUP BY …] [HAVING …]
+   [ORDER BY …] [LIMIT n [OFFSET m]]`, with `COUNT/SUM/AVG/MIN/MAX`, `DATE/YEAR/MONTH`, comparisons, `IN`, `BETWEEN`,
+   `LIKE`, `IS [NOT] NULL`. Rejected with a reason code and position: any other statement (INSERT, UPDATE, DELETE,
+   DROP, ALTER, CREATE, TRUNCATE, GRANT, …), multiple statements, CTEs, UNION, subqueries/derived tables, comments,
+   variables, any other function, schema-qualified names, INTO/OUTFILE, locking clauses, double quotes, backslashes,
+   over-long or over-deep input.
+2. `app/analyst/planner.py` authorises the AST **against the current policy on every run** and compiles it to
+   SQLAlchemy Core with bound parameters:
+   * tables: only datasets the role has a read permission and a record scope for (unknown = unauthorised, same message);
+     the role's record scope is added for every table (in `ON` for LEFT joins);
+   * columns: catalog columns only; **selecting** needs an allow rule and the value is masked with its strategy;
+     **computing** (WHERE, JOIN ON, GROUP BY, ORDER BY, HAVING, DISTINCT, aggregate arguments, date buckets) needs the
+     column visible **unmasked** (`none`), otherwise the result would reveal hidden values; denied columns cannot be
+     used anywhere; `SELECT *` expands to permitted columns only;
+   * literals are type-checked against the column (enum values, numbers, ISO dates) and bound;
+   * aggregates: groups with fewer than `ANALYST_MIN_GROUP_SIZE` (5) rows are removed in SQL (`HAVING COUNT(*) >= k`)
+     and counted (also for a single total); the analyst is notified (`inference_risk`);
+   * at most `ANALYST_MAX_ROWS` (1000) rows; MySQL stops the statement after `ANALYST_QUERY_TIMEOUT_MS` (5000)
+     (`MAX_EXECUTION_TIME` hint); the transaction is `READ ONLY`; 60 queries per 10 minutes per analyst.
+3. Values are masked on the server (`mask_rows`); a value that fails to mask becomes `[REDACTED]`.
+
+Rejected queries are recorded (history with **sanitised** SQL, `query_run` audit event with outcome `denied` and the
+reason code, a notification). Successful runs store the canonical SQL (its literals can only compare unmasked columns),
+row count and duration; **no result values are stored**.
+
+### Endpoints
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/overview?days=1..90` | KPIs (imported datasets on analysable tables, tables with ≥1 permitted field, successful queries, completed exports), per-day rows returned and succeeded/denied/failed counts, recent runs, distribution options |
+| GET | `/distribution?table&field` | `COUNT(*)` by one unmasked category through the same pipeline (small groups hidden) |
+| GET | `/sources` · `/masking/{table}` | Permitted schema; per field: masking, query / filter-aggregate / export permitted, export strategy, example on a fixed synthetic sample, rule id and last update |
+| POST | `/queries/validate` · `/queries/format` | Parse + authorise without executing; canonical formatting |
+| POST | `/queries/run` | Validate → execute → mask → record. A rejection is `200` with `status: denied` and reasons |
+| POST | `/queries/nl` | Natural language → SQL **for review** (never executed here): the AI model through the privacy gateway (mode `sql`: only the sanitised request and the permitted schema are sent; placeholders are never restored into SQL) or, without a key, a **labelled deterministic fallback** for a small set of phrasings. The SQL is validated by the same planner |
+| GET / POST | `/queries/history[/{id}]`, `/{id}/rerun`, `/{id}/visualize`, `/{id}/export` | Own runs only. Rerun, chart and export re-plan the stored SQL under the **current** policy. Charts are computed on the server (dimension must be unmasked; small categories hidden) |
+| GET | `/exports` | Own export history (format, outcome, row count) |
+| GET/POST/PUT/DELETE | `/saved-queries[/{id}]`, `/{id}/run` | Own saved queries (private). Listed with `valid` under the current policy; a run of a query the policy no longer allows is denied and notified (`saved_query`) |
+| GET | `/records/{source}/{table}/{id}` | One masked record with explanations and an **active temporary grant** of the caller (Task 05 service) |
+| GET/POST | `/access-requests…`, `/blind-checks…` | Task 05 services: dual approval, 30 minutes; analysts' records must be in their dataset scope. Blind checks: only rules without customer-stated input (`card_on_file`) |
+| GET/POST | `/assistant/status` · `/assistant` | The shared AI gateway with modes `explain`, `analyze`, `explain_sql`, `explain_result`; the server adds the permitted schema and, for a run id, the actual masked rows (re-executed under the current policy) |
+| GET | `/activity?q&action&source&outcome&since&until&before_id` | Own audit events |
+
+### Exports
+
+`POST /queries/history/{id}/export` with `{"format": "csv" | "xlsx"}`: the stored SQL is re-planned under the current
+policy and re-executed (at most `ANALYST_MAX_EXPORT_ROWS`, 5000). **Every** output column derived from a field needs an
+**EXPORT** policy rule (read rules never imply export); aggregates need an unmasked export rule; values are masked with
+the export rule's strategy. Any column without one → `403`, recorded as a denied export (history, audit, notification).
+CSV is UTF-8 with BOM and neutralises formula injection; XLSX is a minimal OOXML workbook with inline strings only
+(standard library). Files are generated on request and never stored. Temporary grants never apply to queries or exports.
 
 ---
 

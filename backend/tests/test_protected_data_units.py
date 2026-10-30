@@ -109,11 +109,29 @@ def test_no_other_route_reads_business_tables():
 
 
 def test_no_unmask_export_or_write_route_exists():
+    # Task 06 adds the analyst's CSV/Excel export: it is the ONLY export route, it lives under /api/v1/analyst, needs
+    # analyst:export and CSRF, and every exported field still needs an EXPORT policy rule (tests/mysql/test_mysql_analyst.py).
+    # There is still no unmask route, and the business-data paths stay read-only.
+    from app.auth.dependencies import require_csrf
+    from app.auth.permissions import Permission
+    from tests.test_auth_units import _dependency_calls
+
     app = create_app(test_settings())
+    exports = []
     for route in all_api_routes(app):
-        assert "unmask" not in route.path and "export" not in route.path
+        assert "unmask" not in route.path
+        if "export" in route.path:
+            assert route.path.startswith("/api/v1/analyst/")
+            if route.methods == {"GET"}:  # the export history list: metadata only (format, status, row count)
+                assert route.path == "/api/v1/analyst/exports"
+                continue
+            exports.append(route.path)
+            calls = _dependency_calls(route.dependant)
+            assert route.methods == {"POST"}
+            assert require_csrf in calls and Permission.ANALYST_EXPORT in {getattr(c, "required_permission", None) for c in calls}
         if route.path.startswith(tuple(DATA_PATHS.values())):
             assert route.methods == {"GET"}
+    assert exports == ["/api/v1/analyst/queries/history/{run_id}/export"]
 
 
 def test_validation_errors_on_data_paths_are_safe_but_other_paths_unchanged():

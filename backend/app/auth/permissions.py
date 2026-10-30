@@ -41,6 +41,11 @@ class Permission(enum.StrEnum):
     SUPPORT_WORK = "support:work"  # /api/v1/support: own assignments, notes, records, blind checks, access requests, AI
     SUPPORT_TASKS_MANAGE = "support_tasks:manage"  # /api/v1/admin/support-tasks: assign work to support agents
     ACCESS_APPROVE = "access_requests:approve"  # /api/v1/admin/access-approvals: decide temporary access (two approvers)
+    # Task 06: Data Analyst workspace (analyst only)
+    ANALYST_WORK = "analyst:work"  # /api/v1/analyst: overview, schema, masking, records, access requests, AI, activity
+    ANALYST_QUERY = "analyst:query"  # validate / run read-only SQL and natural-language queries, visualise results
+    ANALYST_EXPORT = "analyst:export"  # CSV / Excel export (each field also needs an EXPORT policy rule)
+    ANALYST_SAVE_QUERIES = "analyst:save_queries"  # own saved queries (create, edit, delete, rerun)
 
 
 _NON_ADMIN = frozenset({Permission.SESSION_READ, Permission.WORKSPACE_VIEW})
@@ -67,7 +72,10 @@ ROLE_PERMISSIONS: dict[RoleCode, frozenset[Permission]] = {
     # Task 05: the support agent works in the Customer Support workspace (no bundled-mock workspace page).
     RoleCode.SUPPORT: frozenset({Permission.SESSION_READ, Permission.SUPPORT_WORK})
     | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.SUPPORT_TICKETS_READ, Permission.CRM_NOTES_READ},
-    RoleCode.ANALYST: _NON_ADMIN | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.LOANS_READ},
+    # Task 06: the analyst works in the Data Analyst workspace (no bundled-mock workspace page).
+    RoleCode.ANALYST: frozenset({Permission.SESSION_READ, Permission.ANALYST_WORK, Permission.ANALYST_QUERY,
+                                 Permission.ANALYST_EXPORT, Permission.ANALYST_SAVE_QUERIES})
+    | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.LOANS_READ},
     RoleCode.FRAUD: _NON_ADMIN
     | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.KYC_DOCUMENTS_READ},
     RoleCode.LOAN: _NON_ADMIN | {Permission.CUSTOMERS_READ, Permission.LOANS_READ, Permission.KYC_DOCUMENTS_READ},

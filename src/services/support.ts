@@ -60,8 +60,9 @@ export interface TaskDetail extends Task {
 export interface NotificationItem {
   id: number
   category: 'assignment' | 'case_update' | 'access_request' | 'access_decision' | 'access_expired' | 'blind_check' | 'denied'
+    | 'query_result' | 'export' | 'inference_risk' | 'saved_query' | 'source_down' // Task 06 (analyst)
   message: string
-  link_type: 'none' | 'task' | 'customer' | 'access_request'
+  link_type: 'none' | 'task' | 'customer' | 'access_request' | 'query_run' | 'saved_query'
   link_id: number | null
   created_at: string
   read_at: string | null
@@ -330,8 +331,14 @@ export const approvalsApi = {
   assign: (body: AssignInput) => api<{ id: number }>('/admin/support-tasks', { method: 'POST', body }),
 }
 
-/** Where a notification points inside the support workspace (the target page re-checks access on the server). */
-export function notificationTarget(n: NotificationItem): string | null {
+/** Where a notification points (the target page re-checks access on the server). Task 06 adds the analyst links. */
+export function notificationTarget(n: NotificationItem, role: string = 'support'): string | null {
+  if (role === 'analyst') {
+    if (n.link_type === 'query_run' && n.link_id) return `/analyst/records?run=${n.link_id}`
+    if (n.link_type === 'saved_query' && n.link_id) return `/analyst/records?saved=${n.link_id}`
+    if (n.link_type === 'access_request' && n.link_id) return `/analyst/masking?tab=requests&request=${n.link_id}`
+    return null
+  }
   if (n.link_type === 'task' && n.link_id) return `/support/customers?task=${n.link_id}`
   if (n.link_type === 'access_request' && n.link_id) return `/support/masking?tab=requests&request=${n.link_id}`
   if (n.link_type === 'customer' && n.link_id) return `/support/records?table=customers&record=${n.link_id}`

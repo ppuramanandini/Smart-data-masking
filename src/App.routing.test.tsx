@@ -55,8 +55,9 @@ describe('role-based routing (client-side guards)', () => {
   })
 
   it('non-admin workspace shows only that role’s nav', async () => {
-    renderApp('/workspace', 'analyst')
-    expect(await screen.findByText('Data Analyst workspace')).toBeInTheDocument()
+    // Task 06: the analyst moved to /analyst/*; fraud and loan still use the shared /workspace page.
+    renderApp('/workspace', 'fraud')
+    expect(await screen.findByText('Fraud Investigator workspace')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Overview/ })).toBeNull()
     expect(screen.queryByRole('link', { name: /Agent Activity Center/ })).toBeNull()
   })

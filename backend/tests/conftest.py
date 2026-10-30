@@ -32,13 +32,14 @@ _TABLES_0002 = _TABLES_0001 | {"auth_sessions", "login_attempts", "audit_events"
 _TABLES_0003 = _TABLES_0002 | {"privacy_policy_rules"}  # Task 02
 _TABLES_0005 = _TABLES_0003 | {"datasets", "dataset_pii_findings", "dataset_staging_rows"}  # Task 04
 _TABLES_0006 = _TABLES_0005 | {"support_tasks", "support_task_notes", "notifications", "temporary_access_requests"}  # Task 05
+_TABLES_0007 = _TABLES_0006 | {"analyst_saved_queries", "analyst_query_runs", "analyst_exports"}  # Task 06
 # Tables that exist when ``alembic_version`` records each revision (None = base, no tables).
 REVISION_TABLES: dict[str | None, frozenset[str]] = {
     None: frozenset(), "0001": _TABLES_0001, "0002": _TABLES_0002, "0003": _TABLES_0003, "0004": _TABLES_0003,
-    "0005": _TABLES_0005, "0006": _TABLES_0006,
+    "0005": _TABLES_0005, "0006": _TABLES_0006, "0007": _TABLES_0007,
 }  # fmt: skip
-HEAD_REVISION = "0006"
-KNOWN_TABLES = {"alembic_version"} | _TABLES_0006
+HEAD_REVISION = "0007"
+KNOWN_TABLES = {"alembic_version"} | _TABLES_0007
 
 _mysql_skipped: list[str] = []
 

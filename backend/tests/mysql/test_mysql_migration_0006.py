@@ -41,7 +41,7 @@ def _request_sql(**cols: object) -> str:
 
 
 def test_head_creates_the_empty_support_tables(db):
-    assert _version(db) == HEAD_REVISION == "0006"
+    assert _version(db) == HEAD_REVISION  # 0006 or later (Task 06 added 0007 on top)
     assert NEW_TABLES <= set(inspect(db).get_table_names())
     with db.connect() as c:
         for t in NEW_TABLES:
@@ -97,7 +97,7 @@ def test_downgrade_refuses_while_support_tables_hold_data(mysql_url, db):
         assert c.execute(text("SELECT COUNT(*) FROM audit_events WHERE event_type = 'blind_check'")).scalar_one() == 0
         assert c.execute(text("SELECT COUNT(*) FROM users")).scalar_one() == 1  # other data untouched
     command.upgrade(alembic_config(mysql_url), "head")
-    assert _version(db) == "0006"
+    assert _version(db) == HEAD_REVISION
     with db.begin() as c:
         c.exec_driver_sql("DELETE FROM users")
 

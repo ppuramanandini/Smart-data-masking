@@ -109,7 +109,9 @@ def test_correct_login_sets_httponly_session_cookie(env):
     assert r.status_code == 200
     body = r.json()
     assert body["user"] == {"id": uid, "email": email, "full_name": "Test analyst", "role": "analyst", "role_label": "Data Analyst"}
-    assert body["permissions"] == ["customers:read", "loans:read", "session:read", "transactions:read", "workspace:view"]
+    # Task 06: the analyst's workspace permissions replaced workspace:view (still an exact, sorted list).
+    assert body["permissions"] == ["analyst:export", "analyst:query", "analyst:save_queries", "analyst:work", "customers:read",
+                                   "loans:read", "session:read", "transactions:read"]
     cookie = r.headers["set-cookie"]
     assert cookie.startswith("nishjay_session=")
     assert "HttpOnly" in cookie and "SameSite=strict" in cookie and "Path=/" in cookie

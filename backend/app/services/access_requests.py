@@ -31,7 +31,7 @@ from sqlalchemy import Connection, Engine, and_, insert, or_, select, update
 from app.auth.audit import AuditWriter
 from app.auth.permissions import Permission, permissions_for
 from app.core.clock import Clock
-from app.models.banking import CrmNote, Customer, SupportTicket, Transaction
+from app.models.banking import CrmNote, Customer, Loan, SupportTicket, Transaction
 from app.models.enums import (
     AccessRequestStatus,
     ApprovalDecision,
@@ -61,9 +61,10 @@ _CUSTOMER_OF: dict[str, Any] = {
     "transactions": Transaction.__table__.c.customer_id,
     "support_tickets": SupportTicket.__table__.c.customer_id,
     "crm_notes": CrmNote.__table__.c.customer_id,
+    "loans": Loan.__table__.c.customer_id,  # Task 06 (analyst)
 }
 _TABLE_OF = {"customers": Customer.__table__, "transactions": Transaction.__table__,
-             "support_tickets": SupportTicket.__table__, "crm_notes": CrmNote.__table__}  # fmt: skip
+             "support_tickets": SupportTicket.__table__, "crm_notes": CrmNote.__table__, "loans": Loan.__table__}  # fmt: skip
 OUT_COLUMNS = (
     R.id, R.requester_user_id, R.resource, R.record_id, R.fields, R.reason, R.ticket_id, R.requested_minutes, R.status,
     R.requested_at, R.approver1_user_id, R.approver1_decision, R.approver1_at, R.approver2_user_id, R.approver2_decision,
@@ -122,9 +123,13 @@ class AccessRequestService:
         now = self._clock.now()
         with self.engine.begin() as conn:
             customer_id = self._record_customer(conn, principal, resource, record_id)
-            if customer_id is None or not customer_in_scope(conn, principal.user_id, customer_id):
+            # Support agents (Task 05): the record must belong to a customer they work on (task or ticket).
+            # Analysts (Task 06): the record must be inside their dataset's record scope (no assignments exist).
+            needs_assignment = principal.role == RoleCode.SUPPORT.value
+            if customer_id is None or (needs_assignment and not customer_in_scope(conn, principal.user_id, customer_id)):
                 # Not found, outside the dataset scope, or not a customer this agent works on: all look the same.
-                raise NotFound("record_not_in_scope", detail="Record not found among the customers assigned to you.")
+                raise NotFound("record_not_in_scope", detail=(
+                    "Record not found among the customers assigned to you." if needs_assignment else "Record not found in your data scope."))
             if ticket_id is not None:
                 t = conn.execute(select(SupportTicket.__table__.c.customer_id).where(SupportTicket.__table__.c.id == ticket_id)).first()
                 if t is None or t.customer_id != customer_id:

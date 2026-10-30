@@ -104,6 +104,11 @@ def test_role_permission_matrix(role):
     if role is RoleCode.ADMIN:
         assert perms == ADMIN_ONLY | {Permission.SESSION_READ} | DATA_READ[role]
         assert Permission.WORKSPACE_VIEW not in perms
+    elif role is RoleCode.ANALYST:
+        # Task 06: the analyst has its own workspace API instead of the bundled-mock workspace page.
+        assert perms == {Permission.SESSION_READ, Permission.ANALYST_WORK, Permission.ANALYST_QUERY, Permission.ANALYST_EXPORT,
+                         Permission.ANALYST_SAVE_QUERIES} | DATA_READ[role]  # fmt: skip
+        assert not (ADMIN_ONLY & perms) and Permission.WORKSPACE_VIEW not in perms and Permission.SUPPORT_WORK not in perms
     elif role is RoleCode.SUPPORT:
         # Task 05: the support agent has its own workspace API instead of the bundled-mock workspace page.
         assert perms == {Permission.SESSION_READ, Permission.SUPPORT_WORK} | DATA_READ[role]

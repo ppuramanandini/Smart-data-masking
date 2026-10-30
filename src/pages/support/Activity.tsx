@@ -30,7 +30,7 @@ export default function SupportActivity() {
   )
 }
 
-function Notifications() {
+export function Notifications() {
   const [unread, setUnread] = useState(false)
   const list = useApi((s) => notificationsApi.list({ unread_only: unread, limit: 50 }, s), `notes-${unread}`)
   const [fail, setFail] = useState<ApiError | null>(null)

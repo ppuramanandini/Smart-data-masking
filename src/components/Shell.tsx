@@ -9,6 +9,7 @@ import { adminApi, type AuditEvent, type Health } from '../services/admin'
 import { fmtDate } from './admin'
 import AssistantPanel from './AssistantPanel'
 import { SupportAssistantFab } from './SupportAssistant'
+import { analystAssistant } from '../pages/analyst/assistantClient'
 import { NotificationList } from './support'
 import { notificationsApi, type NotificationItem } from '../services/support'
 import ShieldMark from './ShieldMark'
@@ -31,6 +32,11 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   '/support/masking': EyeOff,
   '/support/assistant': Sparkles,
   '/support/activity': Activity,
+  '/analyst/overview': LayoutDashboard,
+  '/analyst/records': UserRoundSearch,
+  '/analyst/masking': EyeOff,
+  '/analyst/assistant': Sparkles,
+  '/analyst/activity': Activity,
 }
 
 export default function Shell() {
@@ -42,7 +48,8 @@ export default function Shell() {
   const bellRef = useRef<HTMLDivElement>(null)
   const isAdmin = role?.id === 'admin'
   // Task 05: the support workspace uses persisted notifications from the server (no bundled texts).
-  const isSupport = role?.id === 'support'
+  // Task 06: support and analyst share the workspace frame (Admin green tokens, server-driven bell, profile menu).
+  const isSupport = role?.id === 'support' || role?.id === 'analyst'
   const [inbox, setInbox] = useState<{ items: NotificationItem[]; unread: number } | null>(null)
   const [inboxError, setInboxError] = useState(false)
   const [inboxTick, setInboxTick] = useState(0)
@@ -141,7 +148,7 @@ export default function Shell() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className={'shell' + (isSupport ? ' theme-support' : '')}>
+      <div className={'shell' + (isSupport ? ' theme-workspace' : '')}>
         <aside className="sidebar">
           <div className="brand">
             <ShieldMark size={22} />
@@ -240,7 +247,7 @@ export default function Shell() {
                         : !inbox ? <div className="empty-row">Loading…</div>
                           : <>
                             <NotificationList items={inbox.items} compact onChanged={() => setInboxTick((t) => t + 1)} />
-                            <button onClick={() => go('/support/activity')}><span>View all notifications</span><small>{inbox.unread} unread</small></button>
+                            <button onClick={() => go(role.id === 'analyst' ? '/analyst/activity' : '/support/activity')}><span>View all notifications</span><small>{inbox.unread} unread</small></button>
                           </>
                     ) : isAdmin ? (
                       alertsError ? <div className="empty-row">Could not load events.</div>
@@ -280,7 +287,7 @@ export default function Shell() {
             <Outlet />
           </main>
         </div>
-        {isSupport ? <SupportAssistantFab /> : <AssistantPanel />}
+        {role.id === 'analyst' ? <SupportAssistantFab client={analystAssistant()} /> : isSupport ? <SupportAssistantFab /> : <AssistantPanel />}
       </div>
     </MotionConfig>
   )

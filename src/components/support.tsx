@@ -3,7 +3,8 @@
 
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Bell, CheckCircle2, Circle, CircleSlash, KeyRound, ShieldAlert, ShieldCheck, UserPlus, XCircle, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, Bell, CheckCircle2, Circle, CircleSlash, Database, Download, KeyRound, Save, ShieldAlert, ShieldCheck, UserPlus, XCircle, type LucideIcon } from 'lucide-react'
+import { useAuth } from '../services/auth'
 import { Badge } from './ui'
 import { fmtDate, humanize } from './admin'
 import { notificationsApi, notificationTarget, type AccessStatus, type AssistStage, type NotificationItem, type Priority, type TaskStatus } from '../services/support'
@@ -64,11 +65,13 @@ export function Countdown({ seconds }: { seconds: number }) {
 const NOTE_ICON: Record<NotificationItem['category'], LucideIcon> = {
   assignment: UserPlus, case_update: Bell, access_request: KeyRound, access_decision: ShieldCheck,
   access_expired: XCircle, blind_check: CheckCircle2, denied: ShieldAlert,
+  query_result: Database, export: Download, inference_risk: AlertTriangle, saved_query: Save, source_down: XCircle,
 }
 
 /** Persisted notifications; clicking one marks it read and opens its target (which re-checks access). */
 export function NotificationList({ items, onChanged, compact }: { items: NotificationItem[]; onChanged?: () => void; compact?: boolean }) {
   const nav = useNavigate()
+  const { role } = useAuth()
   if (!items.length) return <div className="state">No notifications yet.</div>
   const open = async (n: NotificationItem) => {
     if (!n.read_at) {
@@ -79,7 +82,7 @@ export function NotificationList({ items, onChanged, compact }: { items: Notific
       }
       onChanged?.()
     }
-    const to = notificationTarget(n)
+    const to = notificationTarget(n, role?.id)
     if (to) nav(to)
   }
   return (
@@ -89,7 +92,7 @@ export function NotificationList({ items, onChanged, compact }: { items: Notific
         return (
           <li key={n.id} className={n.read_at ? '' : 'unread'}>
             <button className="note-btn" onClick={() => open(n)} aria-label={`${n.read_at ? '' : 'Unread: '}${n.message}`}>
-              <Icon size={15} className={n.category === 'denied' || n.category === 'access_expired' ? 'copper' : ''} />
+              <Icon size={15} className={['denied', 'access_expired', 'inference_risk', 'source_down'].includes(n.category) ? 'copper' : ''} />
               <span className="grow">
                 <span>{n.message}</span>
                 <small className="muted"> · {fmtDate(n.created_at)} · {humanize(n.category)}</small>

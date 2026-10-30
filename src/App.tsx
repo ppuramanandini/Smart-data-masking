@@ -20,6 +20,11 @@ import CustomerRecords from './pages/support/CustomerRecords'
 import MaskingAccess from './pages/support/MaskingAccess'
 import SupportAssistant from './pages/support/Assistant'
 import SupportActivity from './pages/support/Activity'
+import AnalystOverview from './pages/analyst/Overview'
+import AnalystRecords from './pages/analyst/Records'
+import AnalystMasking from './pages/analyst/Masking'
+import AnalystAssistant from './pages/analyst/Assistant'
+import AnalystActivity from './pages/analyst/Activity'
 import RoleHome from './pages/RoleHome'
 
 // Route guards decide what to SHOW. They are not a security boundary: the backend enforces
@@ -72,6 +77,12 @@ export default function App() {
         <Route path="/support/masking" element={<Guard need="support:work"><MaskingAccess /></Guard>} />
         <Route path="/support/assistant" element={<Guard need="support:work"><SupportAssistant /></Guard>} />
         <Route path="/support/activity" element={<Guard need="support:work"><SupportActivity /></Guard>} />
+        {/* Task 06: Data Analyst workspace (five sections; the server enforces analyst:* on every API call) */}
+        <Route path="/analyst/overview" element={<Guard need="analyst:work"><AnalystOverview /></Guard>} />
+        <Route path="/analyst/records" element={<Guard need="analyst:work"><AnalystRecords /></Guard>} />
+        <Route path="/analyst/masking" element={<Guard need="analyst:work"><AnalystMasking /></Guard>} />
+        <Route path="/analyst/assistant" element={<Guard need="analyst:work"><AnalystAssistant /></Guard>} />
+        <Route path="/analyst/activity" element={<Guard need="analyst:work"><AnalystActivity /></Guard>} />
         <Route path="/workspace" element={<Guard need="workspace:view"><RoleHome /></Guard>} />
       </Route>
       <Route path="*" element={<Navigate to="/login" replace />} />

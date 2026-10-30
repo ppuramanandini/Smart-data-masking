@@ -35,8 +35,8 @@ from app.models.enums import (
 )
 
 MAX_GRANT_MINUTES = 30
-# Datasets a temporary access request may name (each row must belong to a customer the agent works on).
-ACCESS_RESOURCES = ("customers", "transactions", "support_tickets", "crm_notes")
+# Datasets a temporary access request may name (the row must be in the requester's scope; see access_requests).
+ACCESS_RESOURCES = ("customers", "transactions", "support_tickets", "crm_notes", "loans")  # loans: Task 06 (analyst)
 
 
 class SupportTask(TimestampMixin, Base):

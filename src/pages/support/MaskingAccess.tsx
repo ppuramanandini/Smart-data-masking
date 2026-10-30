@@ -7,7 +7,14 @@ import { AccessStatusBadge, Countdown } from '../../components/support'
 import { ApiError } from '../../services/api'
 import { useApi } from '../../services/useApi'
 import { supportApi, type AccessRequest, type AccessStatus } from '../../services/support'
-import { AccessRequestForm } from './AccessForm'
+import { AccessRequestForm, type AccessFormClient } from './AccessForm'
+import type { Page as PageOf } from '../../services/admin'
+
+/** Requester-side endpoints (support and analyst clients both provide them). */
+export interface RequestsClient extends AccessFormClient {
+  accessRequests: (query: Record<string, string | number | undefined>, signal?: AbortSignal) => Promise<PageOf<AccessRequest>>
+  withdraw: (id: number) => Promise<AccessRequest>
+}
 
 type Tab = 'masking' | 'requests'
 
@@ -79,12 +86,12 @@ function EffectiveMasking() {
 
 const STATUSES: ('' | AccessStatus)[] = ['', 'pending', 'approved', 'rejected', 'expired', 'revoked']
 
-function Requests({ openNew, highlight }: { openNew: boolean; highlight: number | null }) {
+export function Requests({ openNew, highlight, client = supportApi, showCase = true }: { openNew: boolean; highlight: number | null; client?: RequestsClient; showCase?: boolean }) {
   const [status, setStatus] = useState<'' | AccessStatus>('')
   const [offset, setOffset] = useState(0)
   const [form, setForm] = useState(openNew)
   const [created, setCreated] = useState<AccessRequest | null>(null)
-  const list = useApi((s) => supportApi.accessRequests({ status: status || undefined, limit: 20, offset }, s), `req-${status}-${offset}`)
+  const list = useApi((s) => client.accessRequests({ status: status || undefined, limit: 20, offset }, s), `req-${status}-${offset}`)
   return (
     <>
       <section className="card">
@@ -93,7 +100,7 @@ function Requests({ openNew, highlight }: { openNew: boolean; highlight: number 
           {!form && <button className="btn btn-primary btn-sm" onClick={() => { setForm(true); setCreated(null) }}><KeyRound size={13} /> Request Temporary Access</button>}
         </div>
         {created && <div className="notice ok" role="status">Request #{created.id} submitted. It is pending: two different approvers must approve before anything is shown.</div>}
-        {form && <AccessRequestForm onCancel={() => setForm(false)} onCreated={(r) => { setCreated(r); setForm(false); list.reload() }} />}
+        {form && <AccessRequestForm client={client} showCase={showCase} onCancel={() => setForm(false)} onCreated={(r) => { setCreated(r); setForm(false); list.reload() }} />}
       </section>
       <section className="card">
         <div className="toolbar">
@@ -106,7 +113,7 @@ function Requests({ openNew, highlight }: { openNew: boolean; highlight: number 
         </div>
         <LoadState loading={list.loading && !list.data} error={list.error} onRetry={list.reload} empty={!!list.data && !list.data.items.length} label="access requests">
           <div className="request-cards">
-            {list.data?.items.map((r) => <RequestCard key={r.id} r={r} highlight={r.id === highlight} onChanged={list.reload} />)}
+            {list.data?.items.map((r) => <RequestCard key={r.id} r={r} highlight={r.id === highlight} onChanged={list.reload} client={client} />)}
           </div>
           {list.data && <Pager offset={offset} limit={20} hasMore={list.data.has_more} count={list.data.items.length} onChange={setOffset} />}
         </LoadState>
@@ -120,7 +127,7 @@ function decision(d: 'approve' | 'reject' | null, who: number | null, at: string
   return <>{d === 'approve' ? <Badge tone="green">approved</Badge> : <Badge tone="burgundy">rejected</Badge>} <span className="small muted">approver #{who} · {fmtDate(at)}</span></>
 }
 
-function RequestCard({ r, highlight, onChanged }: { r: AccessRequest; highlight: boolean; onChanged: () => void }) {
+function RequestCard({ r, highlight, onChanged, client }: { r: AccessRequest; highlight: boolean; onChanged: () => void; client: RequestsClient }) {
   const [busy, setBusy] = useState(false)
   const [fail, setFail] = useState<ApiError | null>(null)
   const open = r.status === 'pending' || r.active
@@ -147,7 +154,7 @@ function RequestCard({ r, highlight, onChanged }: { r: AccessRequest; highlight:
       {open && (
         <button className="btn btn-ghost btn-sm" disabled={busy} onClick={async () => {
           setBusy(true); setFail(null)
-          try { await supportApi.withdraw(r.id); onChanged() } catch (e) { setFail(e instanceof ApiError ? e : new ApiError(0, 'client_error', 'Could not withdraw.')) } finally { setBusy(false) }
+          try { await client.withdraw(r.id); onChanged() } catch (e) { setFail(e instanceof ApiError ? e : new ApiError(0, 'client_error', 'Could not withdraw.')) } finally { setBusy(false) }
         }}>{r.active ? 'End access now' : 'Withdraw request'}</button>
       )}
     </article>

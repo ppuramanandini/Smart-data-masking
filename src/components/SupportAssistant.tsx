@@ -9,7 +9,17 @@ import { ErrorBox, LoadState } from './admin'
 import { StageList } from './support'
 import { ApiError } from '../services/api'
 import { useApi } from '../services/useApi'
-import { supportApi, type AssistMode, type AssistResult } from '../services/support'
+import { supportApi, type AssistMode, type AssistResult, type AssistantStatus } from '../services/support'
+
+/** Task 06: the analyst workspace reuses this component with its own modes and endpoint (same privacy gateway). */
+export interface AssistantClient {
+  modes: [string, string][]
+  status: (signal?: AbortSignal) => Promise<AssistantStatus>
+  /** Sends the prompt; `context` is what the page attached (a record for support, a query run or SQL for analysts). */
+  submit: (mode: string, prompt: string) => Promise<AssistResult>
+  contextLabel?: string | null
+  clearContext?: () => void
+}
 
 const MODES: [AssistMode, string][] = [['explain', 'Explain'], ['analyze', 'Analyze'], ['draft_email', 'Draft Email']]
 const STATUS_TEXT: Record<AssistResult['status'], string> = {
@@ -21,15 +31,16 @@ const STATUS_TEXT: Record<AssistResult['status'], string> = {
 
 interface Exchange {
   id: number
-  mode: AssistMode
+  mode: string
   result: AssistResult
 }
 
-export function AssistantWorkspace({ compact, initialMode, initialPrompt, initialContext }: {
-  compact?: boolean; initialMode?: AssistMode; initialPrompt?: string; initialContext?: { table: string; record_id: number } | null
+export function AssistantWorkspace({ compact, initialMode, initialPrompt, initialContext, client }: {
+  compact?: boolean; initialMode?: string; initialPrompt?: string; initialContext?: { table: string; record_id: number } | null; client?: AssistantClient
 }) {
-  const status = useApi((s) => supportApi.assistantStatus(s), 'assistant-status')
-  const [mode, setMode] = useState<AssistMode>(initialMode ?? 'explain')
+  const status = useApi((s) => (client ? client.status(s) : supportApi.assistantStatus(s)), 'assistant-status')
+  const modes = client?.modes ?? MODES
+  const [mode, setMode] = useState<string>(initialMode ?? modes[0][0])
   const [prompt, setPrompt] = useState(initialPrompt ?? '')
   const [context, setContext] = useState<{ table: string; record_id: number } | null>(initialContext ?? null)
   const [busy, setBusy] = useState(false)
@@ -45,7 +56,9 @@ export function AssistantWorkspace({ compact, initialMode, initialPrompt, initia
     setBusy(true)
     setFail(null)
     try {
-      const result = await supportApi.assist({ mode, prompt: prompt.trim(), table: context?.table ?? null, record_id: context?.record_id ?? null })
+      const result = client
+        ? await client.submit(mode, prompt.trim())
+        : await supportApi.assist({ mode: mode as AssistMode, prompt: prompt.trim(), table: context?.table ?? null, record_id: context?.record_id ?? null })
       seq.current += 1
       setHistory((h) => [...h, { id: seq.current, mode, result }])
       setPrompt('') // the typed text (which may hold personal data) is not kept in the page
@@ -80,11 +93,19 @@ export function AssistantWorkspace({ compact, initialMode, initialPrompt, initia
 
       <form onSubmit={ask} className="assistant-form" aria-label="Ask the assistant">
         <div className="chips" role="radiogroup" aria-label="Mode">
-          {MODES.map(([m, label]) => (
+          {modes.map(([m, label]) => (
             <button key={m} type="button" role="radio" aria-checked={mode === m} className={`chip${mode === m ? ' on' : ''}`} onClick={() => setMode(m)}>{label}</button>
           ))}
         </div>
-        {!compact && (
+        {!compact && client && (
+          <div className="row gap-sm wrap small">
+            <span className="muted">Context:</span>
+            {client.contextLabel ? (
+              <><span className="mono">{client.contextLabel}</span>{client.clearContext && <button type="button" className="btn btn-ghost btn-sm" onClick={client.clearContext}>Remove</button>}</>
+            ) : <span className="muted">none (open a query result or SQL to attach it)</span>}
+          </div>
+        )}
+        {!compact && !client && (
           <div className="row gap-sm wrap small">
             <span className="muted">Record context:</span>
             {context ? (
@@ -150,11 +171,11 @@ function ExchangeView({ x }: { x: Exchange }) {
 }
 
 /** Floating assistant: stays mounted in the shell across all six sections, opens a compact drawer in place. */
-export function SupportAssistantFab() {
+export function SupportAssistantFab({ client }: { client?: AssistantClient } = {}) {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button className="assistant-fab navy" onClick={() => setOpen(true)} aria-label="Open AI assistant">
+      <button className="assistant-fab" onClick={() => setOpen(true)} aria-label="Open AI assistant">
         <Sparkles size={18} /> <span>Assistant</span>
       </button>
       <AnimatePresence>
@@ -164,7 +185,7 @@ export function SupportAssistantFab() {
               <strong>AI Assistant</strong>
               <button className="btn btn-ghost btn-sm" onClick={() => setOpen(false)} aria-label="Close assistant"><X size={14} /></button>
             </div>
-            <AssistantWorkspace compact />
+            <AssistantWorkspace compact client={client} />
           </motion.aside>
         )}
       </AnimatePresence>

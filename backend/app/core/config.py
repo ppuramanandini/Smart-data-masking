@@ -90,6 +90,13 @@ class Settings(BaseSettings):
     groq_base_url: str = Field(default="https://api.groq.com/openai/v1", pattern=r"^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._/-]*)?$")
     ai_timeout_seconds: int = Field(default=20, ge=1, le=120)
 
+    # --- Data Analyst queries (Task 06) ---
+    analyst_max_rows: int = Field(default=1000, ge=10, le=10_000)  # rows returned by one query
+    analyst_max_export_rows: int = Field(default=5000, ge=10, le=50_000)
+    analyst_query_timeout_ms: int = Field(default=5000, ge=1, le=60_000)  # MySQL MAX_EXECUTION_TIME per statement
+    analyst_min_group_size: int = Field(default=5, ge=2, le=100)  # aggregates: smaller groups are suppressed
+    analyst_queries_per_10_min: int = Field(default=60, ge=1, le=10_000)
+
     @field_validator("database_url", "test_database_url", "groq_api_key", mode="before")
     @classmethod
     def _blank_is_none(cls, v: object) -> object:
