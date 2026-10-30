@@ -242,13 +242,16 @@ def test_list_masks_each_field_and_omits_denied_ones(env):
 def test_detail_returns_one_masked_record(env):
     env.seed()
     env.rules(SUPPORT_CUSTOMERS)
-    r = env.login(RoleCode.SUPPORT, "A").get(f"{API}/customers/{env.ids['c2']}")
+    c = env.login(RoleCode.SUPPORT, "A")
+    r = c.get(f"{API}/customers/{env.ids['c1']}")  # Task 07: support agents only see customers assigned to them (a task or a ticket). A has ticket TKT-T1 for c1
     assert r.status_code == 200
     item = r.json()["item"]
-    assert item["customer_ref"] == "CUS-7002" and item["phone"] == FULL_MASK + "6789"
+    assert item["customer_ref"] == "CUS-7001" and item["phone"] == FULL_MASK + "6655"
     no_raw(r.text)
     [ev] = env.audit()
-    assert ev["record_id"] == str(env.ids["c2"]) and ev["outcome"] == "success"
+    assert ev["record_id"] == str(env.ids["c1"]) and ev["outcome"] == "success"
+    other = c.get(f"{API}/customers/{env.ids['c2']}")  # c2 is assigned to agent B only
+    assert other.status_code == 404 and other.json()["code"] == "not_found" and "CUS-7002" not in other.text
 
 
 def test_detail_needs_id_visible_unmasked(env):
@@ -334,8 +337,10 @@ def test_crm_notes_are_sanitized_and_the_stored_text_is_unchanged(env):
     r = env.login(RoleCode.SUPPORT, "A").get(f"{API}/crm-notes")
     assert r.status_code == 200
     notes = [i["note_text"] for i in r.json()["items"]]
-    assert notes == [
-        "Verified identity over phone [PHONE]; customer requested statement by email [EMAIL].",
+    # Task 07: support agents only see customers assigned to them (a task or a ticket). Agent A works on c1 only, so c2's note is not listed.
+    assert notes == ["Verified identity over phone [PHONE]; customer requested statement by email [EMAIL]."]
+    r2 = env.login(RoleCode.SUPPORT, "B").get(f"{API}/crm-notes")
+    assert [i["note_text"] for i in r2.json()["items"]] == [
         "Customer read out full card number [CARD] during the call - should have been masked.",
     ]
     assert r.json()["fields"]["note_text"] == "sanitize"
@@ -396,6 +401,10 @@ def test_filter_on_field_not_visible_unmasked_is_403(env):
     r = c.get(f"{API}/customers", params={"risk_level": "high"})
     assert r.status_code == 403 and r.json() == {"detail": "You cannot filter on that field.", "code": "filter_not_permitted"}
     assert env.audit()[-1]["reason"] == "filter_not_permitted"
+    # Task 07: support agents only see customers assigned to them (a task or a ticket). Give A a ticket for c2 (retail) too.
+    with env.engine.begin() as conn:
+        conn.execute(insert(SupportTicket.__table__).values(ticket_ref="TKT-T9", customer_id=env.ids["c2"], assigned_to_user_id=env.ids["supportA"],
+                                                            subject="x", description="y", status="open", priority="low"))  # fmt: skip
     ok = c.get(f"{API}/customers", params={"segment": "retail"}).json()["items"]
     assert [i["customer_ref"] for i in ok] == ["CUS-7002"]
 
@@ -426,6 +435,12 @@ def test_pagination_is_bounded_and_stable(env):
     with env.engine.begin() as conn:
         conn.execute(insert(Customer.__table__), [
             C2 | {"customer_ref": f"CUS-8{i:03d}", "email": f"p{i}@example.org"} for i in range(118)
+        ])  # fmt: skip
+        # Task 07: support agents only see customers assigned to them (a task or a ticket). Assign every customer to agent A with a ticket.
+        ids = conn.execute(select(Customer.__table__.c.id)).scalars().all()
+        conn.execute(insert(SupportTicket.__table__), [
+            {"ticket_ref": f"TKT-P{n:03d}", "customer_id": cid, "assigned_to_user_id": env.ids["supportA"], "subject": "x",
+             "description": "y", "status": "open", "priority": "low"} for n, cid in enumerate(ids)
         ])  # fmt: skip
     env.rules(SUPPORT_CUSTOMERS)
     c = env.login(RoleCode.SUPPORT, "A")

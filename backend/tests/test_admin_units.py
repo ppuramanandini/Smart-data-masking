@@ -134,7 +134,9 @@ def test_upload_media_type(header, ok):
 def test_role_reaches_follows_permissions_and_record_scopes():
     assert role_reaches("support", "customers") and role_reaches("analyst", "loans")
     assert not role_reaches("analyst", "kyc_documents")  # no permission
-    assert not role_reaches("admin", "transactions")  # administrator is not a super-user
+    # Task 07: the administrator has dataset gates for oversight (fields still need explicit admin rules).
+    assert role_reaches("admin", "transactions") and role_reaches("admin", "fraud_alerts")
+    assert not role_reaches("support", "loans") and not role_reaches("support", "fraud_alerts")  # no permission
     assert not role_reaches("superuser", "customers")
 
 

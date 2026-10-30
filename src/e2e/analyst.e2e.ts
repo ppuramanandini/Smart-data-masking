@@ -110,7 +110,7 @@ run('Data Analyst workspace against the real backend and MySQL test database', (
   it('1-4. the analyst sees permitted tables and an honest overview', async () => {
     use(analyst)
     const src = await analystApi.sources()
-    expect(src[0].tables.map((t) => t.name).sort()).toEqual(['customers', 'loans', 'transactions'])
+    expect(src[0].tables.map((t) => t.name).sort()).toEqual(['accounts', 'customers', 'fraud_alerts', 'loans', 'transactions']) // Task 07: + accounts, fraud_alerts
     const o = await analystApi.overview(30)
     expect(o.kpis.accessible_tables).toBeGreaterThanOrEqual(2)
     expect(o.tables.map((t) => t.name)).toContain('transactions')

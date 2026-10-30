@@ -56,7 +56,7 @@ from app.services.workspace_errors import InvalidInput, RateLimited
 
 log = logging.getLogger("nishjay.ai")
 
-MODES = ("explain", "analyze", "draft_email", "explain_sql", "explain_result", "sql")  # last three: Task 06 (analyst)
+MODES = ("explain", "analyze", "draft_email", "explain_sql", "explain_result", "sql", "summarize")  # Task 06: analyst modes; Task 07: summarize
 MAX_PROMPT = 4000
 MAX_PER_10_MIN = 20
 A = AuditEvent.__table__.c
@@ -120,7 +120,23 @@ class _Run:
 
 
 class ModelError(Exception):
-    """The external model failed. Carries no request or response content."""
+    """The external model failed. ``kind`` is a safe reason code; no request, response body or key is ever kept."""
+
+    def __init__(self, kind: str = "provider_error") -> None:
+        super().__init__(kind)
+        self.kind = kind
+
+
+# Task 07: what each failure means for the operator (shown in the model stage; never contains secrets or content).
+MODEL_ERRORS = {
+    "invalid_api_key": "the model provider rejected the API key (check GROQ_API_KEY)",
+    "rate_limited": "the model provider is rate-limiting requests; try again later",
+    "timeout": "the model request timed out",
+    "network_error": "the model provider could not be reached (network error)",
+    "model_not_found": "the configured model was not found (check GROQ_MODEL)",
+    "bad_response": "the model provider returned an unexpected response",
+    "provider_error": "the model request failed",
+}
 
 
 class ModelClient(Protocol):
@@ -141,24 +157,48 @@ class GroqClient:
         self.name = f"groq:{settings.groq_model}"
 
     def complete(self, system: str, user: str) -> str:
+        kind = "provider_error"
         try:
+            body: dict[str, object] = {"model": self._model, "temperature": 0.2, "max_tokens": 700,
+                                       "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+            if self._model.startswith("openai/gpt-oss"):
+                body["reasoning_effort"] = "low"  # reasoning models: keep the token budget for the answer
             r = httpx.post(
                 self._url, timeout=self._timeout,
                 headers={"Authorization": f"Bearer {self._key.get_secret_value()}", "Content-Type": "application/json"},
-                json={"model": self._model, "temperature": 0.2, "max_tokens": 700,
-                      "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]},
+                json=body,
             )  # fmt: skip
-            r.raise_for_status()
-            return str(r.json()["choices"][0]["message"]["content"])
-        except Exception as exc:  # noqa: BLE001 - never include the request, response body or key in the error
-            log.warning("model call failed (%s)", type(exc).__name__)
-            raise ModelError(type(exc).__name__) from None
+            status = r.status_code
+            if status in (401, 403):
+                kind = "invalid_api_key"
+            elif status == 429:
+                kind = "rate_limited"  # no automatic retry: one request per user action, never a retry storm
+            elif status == 404:
+                kind = "model_not_found"
+            elif status >= 400:
+                kind = "provider_error"
+            else:
+                kind = "bad_response"
+                content = r.json()["choices"][0]["message"]["content"]
+                if not isinstance(content, str):
+                    raise TypeError("content")
+                return content
+        except httpx.TimeoutException:
+            kind = "timeout"
+        except httpx.TransportError:
+            kind = "network_error"
+        except Exception:  # noqa: BLE001 - never include the request, response body or key in the error
+            pass
+        log.warning("model call failed (%s)", kind)
+        raise ModelError(kind)
 
 
 SYSTEM = {
     "explain": "You are the NISHJAY privacy-preserving assistant for bank customer-support staff. Explain clearly and briefly.",
     "analyze": "You are the NISHJAY privacy-preserving assistant for bank customer-support staff. Analyse only the information given; say when it is not enough.",
     "draft_email": "You are the NISHJAY privacy-preserving assistant. Write a short, polite email draft from the bank's support team to the customer, with a greeting and a sign-off from 'NISHJAY Customer Support'.",
+    # Task 07 (support): summarise the interactions of one assigned task (notes already masked by policy).
+    "summarize": "You are the NISHJAY privacy-preserving assistant for bank customer-support staff. Summarise the support interactions given in a few bullet points: issue, actions taken, open next step. Use only the notes provided.",
     # Task 06 (analyst). Results and schemas in the context were produced by the server; the model must not invent data.
     "explain_sql": "You are the NISHJAY privacy-preserving assistant for data analysts. Explain what the SQL query does in plain language. Do not claim it was run.",
     "explain_result": "You are the NISHJAY privacy-preserving assistant for data analysts. Explain and summarise ONLY the query results given (already masked by policy). Point out trends and suitable chart types. Never invent rows or values.",
@@ -270,6 +310,13 @@ class AiGateway:
         self._protected = protected
         self.model = model
 
+    def diagnose(self, prompt: str) -> dict[str, Any]:
+        """Task 07, operator check (``python -m app.demo ai-check``): run ONE prompt through the full privacy pipeline
+        without a user or the database (no audit, no rate limit). Use synthetic text only."""
+        run = _Run()
+        result = self._pipeline(run, "explain", _normalize(prompt), DEFAULT_DETECTOR)
+        return result | {"stages": [s.out() for s in run.stages]}
+
     def status(self) -> dict[str, Any]:
         return {"model_configured": self.model is not None, "model": self.model.name if self.model else None,
                 "detector": "deterministic patterns + pattern-based names (not NER)", "email_service": None}  # fmt: skip
@@ -359,9 +406,9 @@ class AiGateway:
                 raw = self.model.complete(SYSTEM[mode] + RULES_TEXT, sanitized)
                 model_stage.status, model_stage.detail = "done", f"sanitised text sent to {self.model.name}"
                 engine = self.model.name
-            except ModelError:
-                model_stage.status, model_stage.detail = "failed", "the model request failed"
-                return base | {"status": "failed"}
+            except ModelError as exc:
+                model_stage.status, model_stage.detail = "failed", MODEL_ERRORS.get(exc.kind, MODEL_ERRORS["provider_error"])
+                return base | {"status": "failed", "warnings": [f"model_error:{exc.kind}"]}
         base["engine"] = engine
 
         # 4: validate placeholders and look for personal data the model produced on its own.

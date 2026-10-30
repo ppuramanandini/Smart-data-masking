@@ -72,13 +72,16 @@ export default function Policies() {
         <div className="row gap-sm"><ShieldCheck size={16} /><strong>Default deny</strong></div>
         <p className="small" style={{ marginTop: 6 }}>
           A field is returned only if an <em>active allow</em> rule exists for that exact role, dataset, field and operation, and the role can reach the
-          dataset at all. Everything else, including fields with no rule and inactive rules, is denied by the server. Export has no endpoint yet, so every
-          export stays denied whatever the rules say. Changes apply to the next request without a restart.
+          dataset at all. Everything else, including fields with no rule and inactive rules, is denied by the server. Read rules never imply export: the
+          analyst's CSV/Excel export needs a separate <em>export</em> rule for every field, and personal data cannot be exported unmasked. Filtering,
+          sorting and aggregating are allowed only on fields a role sees unmasked. Changes apply to the next request without a restart.
         </p>
       </section>
 
       {notice && <div className="ok-box" role="status" style={{ marginBottom: 14 }}>{notice}</div>}
       {toggleError && <div style={{ marginBottom: 14 }}><ErrorBox error={toggleError} /></div>}
+
+      {catalog.data && <RoleComparison catalog={catalog.data} onEdit={(r) => setEditing(r)} tick={rules.data} />}
 
       <section className="card">
         <div className="toolbar">
@@ -307,5 +310,66 @@ function RuleEditor({ catalog, rule, onClose, onSaved }: { catalog: PolicyCatalo
         <p className="muted small" style={{ marginTop: 10 }}>Changes are audited (<span className="mono">policy_changed</span>) and apply to the next request.</p>
       </section>
     </Drawer>
+  )
+}
+
+// ---------------------------------------------------------------- Task 07: role comparison
+
+const COMPARE_ROLES: [string, string][] = [['admin', 'Admin'], ['support', 'Support'], ['analyst', 'Analyst']]
+
+async function allRules(resource: string, operation: string, signal?: AbortSignal): Promise<PolicyRule[]> {
+  const out: PolicyRule[] = []
+  for (let offset = 0; offset < 1000; offset += 100) {
+    const page = await adminApi.policies({ resource, operation, limit: 100, offset }, signal)
+    out.push(...page.items)
+    if (!page.has_more) break
+  }
+  return out
+}
+
+/** The saved rules of one dataset side by side for Admin, Support and Analyst, with what each one permits. */
+function RoleComparison({ catalog, onEdit, tick }: { catalog: PolicyCatalog; onEdit: (r: PolicyRule) => void; tick: unknown }) {
+  const [resource, setResource] = useState(catalog.resources[0]?.resource ?? 'customers')
+  const data = useApi(async (s) => ({ read: await allRules(resource, 'read', s), export: await allRules(resource, 'export', s) }), `cmp-${resource}-${JSON.stringify(tick ?? null).length}`)
+  const fields = catalog.resources.find((r) => r.resource === resource)?.fields ?? []
+  const find = (rules: PolicyRule[] | undefined, role: string, field: string) => rules?.find((r) => r.role === role && r.field === field)
+  const cell = (rule: PolicyRule | undefined, exportCell = false) => {
+    if (!rule) return <span className="muted small">{exportCell ? 'no export' : 'denied · no rule'}</span>
+    if (!rule.is_active) return <button className="btn btn-ghost btn-sm" onClick={() => onEdit(rule)} title="Inactive rule (denied)"><Badge tone="neutral">inactive</Badge></button>
+    if (rule.effect === 'deny') return <button className="btn btn-ghost btn-sm" onClick={() => onEdit(rule)}><Badge tone="burgundy">deny</Badge></button>
+    return (
+      <button className="btn btn-ghost btn-sm" onClick={() => onEdit(rule)} title={`Rule #${rule.id}, updated ${rule.updated_at}`}>
+        <Badge tone={rule.strategy === 'none' ? 'green' : 'copper'}>{rule.strategy === 'none' ? 'full' : rule.strategy}</Badge>
+        {!exportCell && rule.strategy === 'none' && <small className="muted"> · filter/aggregate</small>}
+      </button>
+    )
+  }
+  return (
+    <section className="card" aria-label="Role comparison">
+      <div className="card-head">
+        <h3>Role comparison</h3>
+        <select value={resource} onChange={(e) => setResource(e.target.value)} aria-label="Comparison dataset">
+          {catalog.resources.map((r) => <option key={r.resource} value={r.resource}>{r.resource}</option>)}
+        </select>
+      </div>
+      <p className="muted small">The saved rules for one dataset, per role. A role must also hold the dataset permission (and, for support, the customer must be assigned). Click a rule to edit it; the next request uses the new rule.</p>
+      <LoadState loading={data.loading && !data.data} error={data.error} onRetry={data.reload} label="rules">
+        <div className="table-wrap">
+          <table className="table compact" aria-label={`Role comparison for ${resource}`}>
+            <thead><tr><th>Field</th><th>Class</th>{COMPARE_ROLES.map(([, l]) => <th key={l}>{l} read</th>)}<th>Analyst export</th></tr></thead>
+            <tbody>
+              {fields.map((f) => (
+                <tr key={f.field}>
+                  <td className="mono small">{f.field}</td>
+                  <td className="small">{f.sensitivity ? <Badge tone="copper">{f.sensitivity}</Badge> : <span className="muted">—</span>}</td>
+                  {COMPARE_ROLES.map(([role]) => <td key={role}>{cell(find(data.data?.read, role, f.field))}</td>)}
+                  <td>{cell(find(data.data?.export, 'analyst', f.field), true)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </LoadState>
+    </section>
   )
 }

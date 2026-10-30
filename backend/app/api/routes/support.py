@@ -283,9 +283,27 @@ def assistant_status(_: Agent, ai: AiGateway = Depends(_ai)) -> s.AssistantStatu
 @router.post("/assistant", response_model=s.AssistOut)
 def assist(body: s.AssistIn, request: Request, ctx: Agent, _c: Csrf, ai: AiGateway = Depends(_ai)) -> s.AssistOut:
     """Run the privacy gateway: detect -> tokenise -> (model) -> validate -> restore. Fails closed."""
+    principal = Principal.from_session(ctx)
     try:
+        context = _task_context(request.app.state.support, principal, body.task_id, request) if body.task_id else None
+        if body.mode == "summarize" and not context:
+            raise ApiError(422, "invalid_request", "Summarize needs one of your tasks (task_id).")
         return s.AssistOut.model_validate(ai.run(
-            Principal.from_session(ctx), mode=body.mode, prompt=body.prompt, table=body.table, record_id=body.record_id, request=request
+            principal, mode=body.mode, prompt=body.prompt, table=body.table, record_id=body.record_id, request=request,
+            server_context=context,
         ))  # fmt: skip
     except AdminError as exc:
         raise _err(exc) from None
+
+
+def _task_context(svc: SupportService, principal: Principal, task_id: int, request: Request) -> str:
+    """Task 07: the agent's own task (404 for anyone else's), with its case and notes as the policy shows them."""
+    t = svc.task_detail(principal, task_id, request)
+    lines = [f"Support task T-{t['id']} ({t['task_type']}, {t['status']}, {t['priority']} priority): {t['title']}"]
+    if t.get("ticket"):
+        lines.append("Related case: " + ", ".join(f"{k}: {v}" for k, v in t["ticket"].items() if k in ("ticket_ref", "subject", "status", "priority", "description")))
+    notes = [n for n in t["notes"] if n.get("text")]
+    lines += [f"Note ({n['created_at']:%Y-%m-%d}): {n['text']}" for n in notes[:30]]
+    if len(notes) < len(t["notes"]):
+        lines.append(f"{len(t['notes']) - len(notes)} note(s) are not visible to your role and were not included.")
+    return "Interactions (already masked by policy on the server):\n" + "\n".join(lines)

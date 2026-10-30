@@ -300,3 +300,24 @@ describe('Admin: approvals and assignments (Task 05)', () => {
     expect(fs.state.calls.some((c) => c.method === 'POST')).toBe(false)
   })
 })
+
+describe('Task 07: Summarize with an attached task', () => {
+  it('offers Summarize only with a task and sends the task id, not the case text', async () => {
+    const fs = fakeSupport()
+    renderApp('/support/assistant?task=1', 'support', { routes: fs.route })
+    await userEvent.click(await screen.findByRole('radio', { name: 'Summarize' }))
+    expect(screen.getByText('task T-1 (customer #101)')).toBeInTheDocument()
+    await userEvent.clear(screen.getByLabelText('Prompt'))
+    await userEvent.type(screen.getByLabelText('Prompt'), 'Summarize this case')
+    await userEvent.click(screen.getByRole('button', { name: /Run/ }))
+    await screen.findByRole('article', { name: /Assistant result/ })
+    const body = fs.state.calls.find((c) => c.path === '/api/v1/support/assistant')!.body
+    expect(body).toMatchObject({ mode: 'summarize', task_id: 1, table: 'customers', record_id: 101 })
+  })
+
+  it('has no Summarize mode without a task', async () => {
+    renderApp('/support/assistant', 'support', { routes: fakeSupport().route })
+    await screen.findByRole('radio', { name: 'Explain' })
+    expect(screen.queryByRole('radio', { name: 'Summarize' })).toBeNull()
+  })
+})

@@ -30,7 +30,7 @@ def _user(db) -> int:  # noqa: ANN001
 
 
 def test_head_creates_empty_analyst_tables_and_widens_checks(db):
-    assert _version(db) == HEAD_REVISION == "0007"
+    assert _version(db) == HEAD_REVISION  # 0007 or later (Task 07 added 0008)
     assert NEW_TABLES <= set(inspect(db).get_table_names())
     uid = _user(db)
     with db.begin() as c:

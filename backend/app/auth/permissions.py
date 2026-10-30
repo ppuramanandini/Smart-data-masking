@@ -33,6 +33,8 @@ class Permission(enum.StrEnum):
     LOANS_READ = "loans:read"  # GET /api/v1/loans[/{id}] (loan officers: own + unassigned)
     KYC_DOCUMENTS_READ = "kyc_documents:read"  # GET /api/v1/kyc-documents[/{id}]
     CRM_NOTES_READ = "crm_notes:read"  # GET /api/v1/crm-notes[/{id}]
+    ACCOUNTS_READ = "accounts:read"  # Task 07: GET /api/v1/accounts[/{id}]
+    FRAUD_ALERTS_READ = "fraud_alerts:read"  # Task 07: GET /api/v1/fraud-alerts[/{id}]
     # Task 04: Admin data management (administrator only)
     DATASETS_MANAGE = "datasets:manage"  # /api/v1/admin/datasets: CSV upload, PII scan, import, discard
     POLICIES_MANAGE = "policies:manage"  # /api/v1/admin/policies: list, create, update, (de)activate rules
@@ -62,6 +64,14 @@ ROLE_PERMISSIONS: dict[RoleCode, frozenset[Permission]] = {
             Permission.SESSIONS_REVOKE,
             Permission.CUSTOMERS_READ,
             Permission.KYC_DOCUMENTS_READ,
+            # Task 07: dataset gates for operational oversight. They grant no field: every field still needs an
+            # explicit admin policy rule, so the administrator sees exactly what the administrator policy allows.
+            Permission.TRANSACTIONS_READ,
+            Permission.SUPPORT_TICKETS_READ,
+            Permission.LOANS_READ,
+            Permission.CRM_NOTES_READ,
+            Permission.ACCOUNTS_READ,
+            Permission.FRAUD_ALERTS_READ,
             Permission.DATASETS_MANAGE,
             Permission.POLICIES_MANAGE,
             Permission.USERS_MANAGE,
@@ -71,14 +81,17 @@ ROLE_PERMISSIONS: dict[RoleCode, frozenset[Permission]] = {
     ),
     # Task 05: the support agent works in the Customer Support workspace (no bundled-mock workspace page).
     RoleCode.SUPPORT: frozenset({Permission.SESSION_READ, Permission.SUPPORT_WORK})
-    | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.SUPPORT_TICKETS_READ, Permission.CRM_NOTES_READ},
+    | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.SUPPORT_TICKETS_READ, Permission.CRM_NOTES_READ,
+       Permission.ACCOUNTS_READ},
     # Task 06: the analyst works in the Data Analyst workspace (no bundled-mock workspace page).
     RoleCode.ANALYST: frozenset({Permission.SESSION_READ, Permission.ANALYST_WORK, Permission.ANALYST_QUERY,
                                  Permission.ANALYST_EXPORT, Permission.ANALYST_SAVE_QUERIES})
-    | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.LOANS_READ},
+    | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.LOANS_READ, Permission.ACCOUNTS_READ,
+       Permission.FRAUD_ALERTS_READ},
     RoleCode.FRAUD: _NON_ADMIN
-    | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.KYC_DOCUMENTS_READ},
-    RoleCode.LOAN: _NON_ADMIN | {Permission.CUSTOMERS_READ, Permission.LOANS_READ, Permission.KYC_DOCUMENTS_READ},
+    | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.KYC_DOCUMENTS_READ, Permission.ACCOUNTS_READ,
+       Permission.FRAUD_ALERTS_READ},
+    RoleCode.LOAN: _NON_ADMIN | {Permission.CUSTOMERS_READ, Permission.LOANS_READ, Permission.KYC_DOCUMENTS_READ, Permission.ACCOUNTS_READ},
 }
 
 ROLE_LABELS: dict[RoleCode, str] = {

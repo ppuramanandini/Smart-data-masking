@@ -14,6 +14,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { api, ApiError, setCsrfToken } from '../services/api'
 import { adminApi, type Dataset } from '../services/admin'
+import { approvalsApi } from '../services/support'
 
 // Node's process.env, read without @types/node (the project has none).
 const ENV = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {}
@@ -95,7 +96,7 @@ run('Admin dashboard against the real backend and MySQL test database', () => {
   it('2. overview metrics come from the database and health is ok', async () => {
     const o = await adminApi.overview()
     expect(o.health.status).toBe('ok')
-    expect(o.health.checks.schema).toMatchObject({ status: 'ok', revision: '0007' })
+    expect(o.health.checks.schema).toMatchObject({ status: 'ok', revision: '0008' })
     expect(o.users.total).toBeGreaterThanOrEqual(4)
     expect(o.users.active).toBe(o.users.total - 1) // the deactivated e2e account
     expect(o.unavailable.map((u) => u.metric)).toContain('security_incidents')
@@ -138,6 +139,15 @@ run('Admin dashboard against the real backend and MySQL test database', () => {
       ? await adminApi.updatePolicy(existing.id, { effect: 'allow', strategy: 'email', reveal_first: 1, reveal_last: null })
       : await adminApi.createPolicy({ role: 'support', resource: 'customers', field: 'email', operation: 'read', effect: 'allow', strategy: 'email', reveal_first: 1, reveal_last: null, description: 'E2E: support verifies the domain' })
     if (!rule.is_active) await adminApi.setPolicyActive(rule.id, true)
+    // Task 07: support sees assigned customers only. The admin finds the imported customer through its own rules and assigns it.
+    for (const field of ['id', 'customer_ref'] as const) {
+      const ex = (await adminApi.policies({ role: 'admin', resource: 'customers', field, operation: 'read' })).items[0]
+      if (!ex) await adminApi.createPolicy({ role: 'admin', resource: 'customers', field, operation: 'read', effect: 'allow', strategy: 'none', reveal_first: null, reveal_last: null, description: 'E2E: admin finds the customer to assign' })
+      else if (!ex.is_active) await adminApi.setPolicyActive(ex.id, true)
+    }
+    const listed = await api<{ items: { id: number; customer_ref: string }[] }>('/customers', { query: { limit: 100 } })
+    const meera = listed.items.find((c) => c.customer_ref === `CUS-E${RUN}1`)!
+    await approvalsApi.assign({ assignee_user_id: userIds[SUPPORT], customer_id: meera.id, task_type: 'call', priority: 'low', title: `E2E ${RUN}`, due_at: new Date(Date.now() + 3_600_000).toISOString() })
     use(support)
     const page = await api<{ items: Record<string, unknown>[]; fields: Record<string, string> }>('/customers', { query: { limit: 100 } })
     expect(page.fields).toEqual({ email: 'email' }) // only the allowed field, masked

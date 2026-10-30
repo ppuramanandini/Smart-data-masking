@@ -222,7 +222,7 @@ def test_schema_discovery_lists_only_permitted_tables(world):
     src = world["a"].get(f"{SUPPORT}/sources").json()
     assert [s["id"] for s in src] == ["nishjay_business"] and src[0]["synthetic"] is True
     tables = {t["name"]: t for t in src[0]["tables"]}
-    assert set(tables) == {"customers", "transactions", "support_tickets", "crm_notes"}  # no loans, no KYC
+    assert set(tables) == {"customers", "transactions", "support_tickets", "crm_notes", "accounts"}  # no loans, KYC or fraud alerts (Task 07: + accounts)
     cols = {c["field"]: c for c in tables["customers"]["columns"]}
     assert cols["card_number"]["strategy"] == "account" and not cols["card_number"]["searchable"]
     assert cols["customer_ref"]["searchable"] and not cols["balance"]["allowed"]
@@ -232,7 +232,8 @@ def test_search_returns_masked_rows_and_enforces_field_rules(world, env):
     a = world["a"]
     base = {"source": "nishjay_business", "table": "customers"}
     r = a.get(f"{SUPPORT}/records", params=base)
-    assert r.status_code == 200 and len(r.json()["items"]) == 3
+    # Task 07: only the two customers assigned to agent A (customer 3 is agent B's)
+    assert r.status_code == 200 and [i["customer_ref"] for i in r.json()["items"]] == ["CUS-5001", "CUS-5002"]
     assert "balance" not in r.json()["columns"] and "account_number" not in r.json()["columns"]
     _no_raw(r.text)
     hit = a.get(f"{SUPPORT}/records", params=base | {"field": "customer_ref", "value": "CUS-5002"}).json()["items"]
@@ -264,9 +265,9 @@ def test_record_detail_explains_each_field_without_raw_values(world):
     assert not fields["balance"]["allowed"] and "default deny" in fields["balance"]["explanation"]
     assert body["granted"] == {} and body["assigned_to_me"] is True
     assert body["related"]["cases"]["items"][0]["ticket_ref"] == "TKT-9001"
-    # a customer the agent does not work on can be read (dataset scope) but is not "assigned"
-    other = world["a"].get(f"{SUPPORT}/records/nishjay_business/customers/{world['customers'][2]}").json()
-    assert other["assigned_to_me"] is False
+    # Task 07: a customer the agent does not work on is outside the record scope: it looks like a missing record
+    other = world["a"].get(f"{SUPPORT}/records/nishjay_business/customers/{world['customers'][2]}")
+    assert other.status_code == 404 and other.json()["code"] == "not_found" and "CUS-5003" not in other.text
 
 
 def test_masking_tab_is_read_only_and_policy_driven(world, env):

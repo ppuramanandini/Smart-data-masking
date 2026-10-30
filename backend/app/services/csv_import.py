@@ -45,6 +45,7 @@ from sqlalchemy import BigInteger, Boolean, DateTime, Enum, Integer, Numeric, Sm
 
 from app.db.base import Sensitivity
 from app.models.banking import CrmNote, Customer, KycDocument, Loan, SupportTicket, Transaction
+from app.models.bfsi import Account, FraudAlert
 from app.models.enums import MaskingStrategy
 from app.privacy.catalog import FieldKind, field_spec
 from app.privacy.detection import scan_record
@@ -168,6 +169,8 @@ _LIMITS: dict[tuple[str, str], tuple[str | None, str | None, bool]] = {
     ("loans", "term_months"): ("0", "480", True),
     ("loans", "credit_score"): ("300", "900", False),
 }
+_LIMITS[("fraud_alerts", "risk_score")] = ("0", "100", False)  # Task 07: mirrors ck_fraud_alerts_risk_score_range
+_LIMITS[("accounts", "balance")] = ("0", None, False)  # mirrors ck_accounts_balance_non_negative
 _PATTERNS: dict[tuple[str, str], re.Pattern[str]] = {("transactions", "currency"): re.compile(r"^[A-Z]{3}$")}
 
 # Staff references (Stage B, Prompt 2): which ACTIVE users a column may name. Taken from the project's own
@@ -241,7 +244,7 @@ def _import_spec(table: Table) -> ImportSpec:
 IMPORT_SPECS: dict[str, ImportSpec] = {
     t.name: _import_spec(t)
     for t in (Customer.__table__, Transaction.__table__, SupportTicket.__table__, Loan.__table__,
-              KycDocument.__table__, CrmNote.__table__)  # fmt: skip
+              KycDocument.__table__, CrmNote.__table__, Account.__table__, FraudAlert.__table__)  # fmt: skip  (last two: Task 07)
 }
 
 

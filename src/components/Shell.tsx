@@ -26,6 +26,7 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   '/audit': History,
   '/approvals': KeyRound,
   '/assignments': ClipboardList,
+  '/data': Database,
   '/support/overview': LayoutDashboard,
   '/support/customers': Users,
   '/support/records': UserRoundSearch,

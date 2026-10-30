@@ -87,13 +87,18 @@ ADMIN_ONLY = {
 
 
 # Task 03 dataset read gates per role (fields still need explicit privacy policy rules).
+# Task 07: accounts / fraud_alerts gates, and dataset gates on every table for the administrator (oversight).
 DATA_READ = {
-    RoleCode.ADMIN: {Permission.CUSTOMERS_READ, Permission.KYC_DOCUMENTS_READ},
+    RoleCode.ADMIN: {Permission.CUSTOMERS_READ, Permission.KYC_DOCUMENTS_READ, Permission.TRANSACTIONS_READ,
+                     Permission.SUPPORT_TICKETS_READ, Permission.LOANS_READ, Permission.CRM_NOTES_READ,
+                     Permission.ACCOUNTS_READ, Permission.FRAUD_ALERTS_READ},
     RoleCode.SUPPORT: {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.SUPPORT_TICKETS_READ,
-                       Permission.CRM_NOTES_READ},
-    RoleCode.ANALYST: {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.LOANS_READ},
-    RoleCode.FRAUD: {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.KYC_DOCUMENTS_READ},
-    RoleCode.LOAN: {Permission.CUSTOMERS_READ, Permission.LOANS_READ, Permission.KYC_DOCUMENTS_READ},
+                       Permission.CRM_NOTES_READ, Permission.ACCOUNTS_READ},
+    RoleCode.ANALYST: {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.LOANS_READ,
+                       Permission.ACCOUNTS_READ, Permission.FRAUD_ALERTS_READ},
+    RoleCode.FRAUD: {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.KYC_DOCUMENTS_READ,
+                     Permission.ACCOUNTS_READ, Permission.FRAUD_ALERTS_READ},
+    RoleCode.LOAN: {Permission.CUSTOMERS_READ, Permission.LOANS_READ, Permission.KYC_DOCUMENTS_READ, Permission.ACCOUNTS_READ},
 }  # fmt: skip
 
 

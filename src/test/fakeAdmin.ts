@@ -213,7 +213,7 @@ export function fakeAdmin(seed: Partial<Pick<FakeAdminState, 'datasets' | 'rules
     if (method === 'GET' && path === '/policies/catalog') return json(200, CATALOG)
     if (method === 'GET' && path === '/policies') {
       let rs = state.rules
-      for (const [k, key] of [['role', 'role'], ['resource', 'resource'], ['field', 'field'], ['effect', 'effect']] as const) if (q.get(k)) rs = rs.filter((r) => r[key] === q.get(k))
+      for (const [k, key] of [['role', 'role'], ['resource', 'resource'], ['field', 'field'], ['effect', 'effect'], ['operation', 'operation']] as const) if (q.get(k)) rs = rs.filter((r) => r[key] === q.get(k))
       if (q.get('is_active')) rs = rs.filter((r) => String(r.is_active) === q.get('is_active'))
       return json(200, page(rs, q, 100))
     }

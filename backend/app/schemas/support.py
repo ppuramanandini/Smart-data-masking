@@ -359,10 +359,11 @@ class DecisionIn(_In):
 
 
 class AssistIn(_In):
-    mode: Literal["explain", "analyze", "draft_email"]
+    mode: Literal["explain", "analyze", "draft_email", "summarize"]  # summarize: Task 07
     prompt: str = Field(min_length=1, max_length=4000)
     table: Ident | None = None
     record_id: Id | None = None
+    task_id: Id | None = None  # Task 07: the server adds this (own) task's case and notes, masked by policy
 
 
 class StageOut(BaseModel):

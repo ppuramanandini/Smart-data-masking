@@ -50,6 +50,7 @@ export const ADMIN: RoleDef = {
     { to: '/access', label: 'Access Requests', permission: 'audit:read' },
     { to: '/approvals', label: 'Access Approvals', permission: 'access_requests:approve' },
     { to: '/assignments', label: 'Support Assignments', permission: 'support_tasks:manage' },
+    { to: '/data', label: 'Data Viewer', permission: 'overview:view' }, // Task 07: records through the admin policy
     { to: '/audit', label: 'Audit History', permission: 'audit:read' },
     { to: '/agents', label: 'Agent Activity Center', permission: 'agents:view' },
   ],

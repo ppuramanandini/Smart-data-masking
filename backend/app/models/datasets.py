@@ -46,7 +46,7 @@ from app.db.base import MYSQL_TABLE_ARGS, Base, TimestampMixin, str_enum
 from app.models.enums import DatasetStatus, PiiScanStatus, ValidationStatus
 
 # Tables an upload may target. Mirrors app.services.csv_import.IMPORT_SPECS (a unit test keeps them equal).
-IMPORT_RESOURCES = ("customers", "transactions", "support_tickets", "loans", "kyc_documents", "crm_notes")
+IMPORT_RESOURCES = ("customers", "transactions", "support_tickets", "loans", "kyc_documents", "crm_notes", "accounts", "fraud_alerts")
 
 
 class Dataset(TimestampMixin, Base):

@@ -31,10 +31,12 @@ from tests.test_privacy_engine import RecordingAudit
 OUT_MODELS = {
     "customers": schemas.CustomerOut, "transactions": schemas.TransactionOut, "support_tickets": schemas.SupportTicketOut,
     "loans": schemas.LoanOut, "kyc_documents": schemas.KycDocumentOut, "crm_notes": schemas.CrmNoteOut,
+    "accounts": schemas.AccountOut, "fraud_alerts": schemas.FraudAlertOut,  # Task 07
 }  # fmt: skip
 DATA_PATHS = {
     "customers": "/api/v1/customers", "transactions": "/api/v1/transactions", "support_tickets": "/api/v1/support-tickets",
     "loans": "/api/v1/loans", "kyc_documents": "/api/v1/kyc-documents", "crm_notes": "/api/v1/crm-notes",
+    "accounts": "/api/v1/accounts", "fraud_alerts": "/api/v1/fraud-alerts",  # Task 07
 }  # fmt: skip
 
 
@@ -90,7 +92,7 @@ def _data_routes(app):  # noqa: ANN001, ANN202
 def test_data_routes_are_get_only_and_each_requires_its_permission():
     app = create_app(test_settings())
     routes = _data_routes(app)
-    assert len(routes) == 12
+    assert len(routes) == 16  # 6 datasets x 2 routes; Task 07: accounts, fraud alerts
     for route in routes:
         assert route.methods == {"GET"}, route.path
         resource = next(k for k, p in DATA_PATHS.items() if route.path in (p, p + "/{record_id}"))

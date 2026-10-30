@@ -648,6 +648,26 @@ CSV is UTF-8 with BOM and neutralises formula injection; XLSX is a minimal OOXML
 
 ---
 
+## BFSI demo environment (Task 07)
+
+Full walkthrough, policy matrix and judge script: [`../docs/DEMO.md`](../docs/DEMO.md).
+
+- **Migration `0008`** (additive) adds `accounts` and `fraud_alerts`, plus their API routes `/api/v1/accounts` and `/api/v1/fraud-alerts`.
+  - Permissions: `accounts:read` and `fraud_alerts:read`.
+  - CSV import specs and temporary-access resources cover both tables.
+- **Support record scope** is now *assigned customers only*: customers with a support task or case assigned to the agent. Others return 404.
+  - This applies to customers, accounts, transactions and CRM notes.
+- **Admin dataset gates.** The administrator holds read gates on every business dataset. Fields still need explicit admin rules (default deny).
+- **Synthetic demo data** comes from `python -m app.demo plan|seed|policies|ai-check`.
+  - The generator is deterministic (`app/demo/generator.py`).
+  - The loader is idempotent, preview-first, refuses without `--yes`, refuses production, and is audited (`app/demo/loader.py`).
+  - The 187-rule role matrix is created through `PolicyAdminService` (`app/demo/policies.py`).
+- **AI gateway.**
+  - Groq errors are classified: `invalid_api_key`, `rate_limited`, `model_not_found`, `timeout`, `network_error`, `provider_error`, `bad_response`. There are no automatic retries.
+  - Support gains `summarize`, which requires `task_id`; the server builds the context from the agent's own task.
+  - `ai-check` makes one synthetic call and never prints the key.
+- **Second administrator:** `python -m app.cli create-admin --email … --name …` (hidden password prompt).
+
 ## Layout
 
 ```

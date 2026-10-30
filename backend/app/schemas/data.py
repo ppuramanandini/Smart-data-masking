@@ -19,7 +19,12 @@ from typing import Generic, TypeVar
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.enums import (
+    AccountStatus,
+    AccountType,
     CustomerSegment,
+    FraudAlertStatus,
+    FraudAlertType,
+    FraudSeverity,
     KycDocumentType,
     KycStatus,
     LoanStatus,
@@ -139,6 +144,31 @@ class DataItem(BaseModel, Generic[T]):
 # ---------------------------------------------------------------------------------------- queries
 
 
+class AccountOut(_Item):  # Task 07
+    id: Id = None
+    account_ref: Text = None
+    customer_id: Id = None
+    account_number: Text = None
+    account_type: Text = None
+    balance: Money = None
+    branch_code: Text = None
+    status: Text = None
+    opened_at: Stamp = None
+
+
+class FraudAlertOut(_Item):  # Task 07
+    id: Id = None
+    alert_ref: Text = None
+    transaction_id: Id = None
+    customer_id: Id = None
+    alert_type: Text = None
+    risk_score: Number = None
+    severity: Text = None
+    status: Text = None
+    investigation_status: Text = None
+    detected_at: Stamp = None
+
+
 class NoQuery(BaseModel):
     """Detail endpoints take no query parameters at all."""
 
@@ -183,3 +213,16 @@ class KycDocumentQuery(PageQuery):
 
 class CrmNoteQuery(PageQuery):
     customer_id: int | None = Field(None, ge=1, le=MAX_ID)
+
+
+class AccountQuery(PageQuery):  # Task 07
+    customer_id: int | None = Field(None, ge=1, le=MAX_ID)
+    status: AccountStatus | None = None
+    account_type: AccountType | None = None
+
+
+class FraudAlertQuery(PageQuery):  # Task 07
+    customer_id: int | None = Field(None, ge=1, le=MAX_ID)
+    severity: FraudSeverity | None = None
+    status: FraudAlertStatus | None = None
+    alert_type: FraudAlertType | None = None

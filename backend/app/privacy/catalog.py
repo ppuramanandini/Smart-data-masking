@@ -17,6 +17,7 @@ from sqlalchemy import Table
 
 from app.db.base import Sensitivity
 from app.models.banking import CrmNote, Customer, KycDocument, Loan, SupportTicket, Transaction
+from app.models.bfsi import Account, FraudAlert
 from app.models.enums import MaskingStrategy as S
 
 
@@ -89,6 +90,15 @@ _FIELD_KINDS: dict[Table, dict[str, FieldKind]] = {
     },
     CrmNote.__table__: {
         "id": K.NUMBER, "customer_id": K.NUMBER, "author_user_id": K.NUMBER, "note_text": K.FREE_TEXT,
+    },
+    # Task 07: synthetic BFSI datasets
+    Account.__table__: {
+        "id": K.NUMBER, "account_ref": K.CODE, "customer_id": K.NUMBER, "account_number": K.ACCOUNT, "account_type": K.CODE,
+        "balance": K.NUMBER, "branch_code": K.CODE, "status": K.CODE, "opened_at": K.DATETIME,
+    },
+    FraudAlert.__table__: {
+        "id": K.NUMBER, "alert_ref": K.CODE, "transaction_id": K.NUMBER, "customer_id": K.NUMBER, "alert_type": K.CODE,
+        "risk_score": K.NUMBER, "severity": K.CODE, "status": K.CODE, "investigation_status": K.CODE, "detected_at": K.DATETIME,
     },
 }  # fmt: skip
 

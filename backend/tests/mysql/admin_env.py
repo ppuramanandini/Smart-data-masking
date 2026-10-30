@@ -21,6 +21,7 @@ ADMIN = f"{API}/admin"
 # Children first (foreign keys). Only this project's tables, only in the *_test database.
 TABLES = (
     "analyst_exports", "analyst_query_runs", "analyst_saved_queries",  # Task 06
+    "fraud_alerts", "accounts",  # Task 07 (children of customers / transactions: deleted before them)
     "support_task_notes", "notifications", "temporary_access_requests", "support_tasks",  # Task 05
     "dataset_staging_rows", "dataset_pii_findings", "datasets", "crm_notes", "kyc_documents", "loans",
     "support_tickets", "transactions", "customers", "privacy_policy_rules", "audit_events", "login_attempts",

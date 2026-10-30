@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     # --- AI privacy gateway (Task 05). Optional: without a key the assistant reports "model not configured". ---
     # The key stays on the server (never logged, never sent to the browser); only sanitised text reaches the model.
     groq_api_key: SecretStr | None = None
-    groq_model: str = Field(default="llama-3.3-70b-versatile", pattern=r"^[A-Za-z0-9._:/-]{1,100}$")
+    groq_model: str = Field(default="openai/gpt-oss-20b", pattern=r"^[A-Za-z0-9._:/-]{1,100}$")
     groq_base_url: str = Field(default="https://api.groq.com/openai/v1", pattern=r"^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._/-]*)?$")
     ai_timeout_seconds: int = Field(default=20, ge=1, le=120)
 

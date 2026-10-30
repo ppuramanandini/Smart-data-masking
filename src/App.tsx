@@ -13,6 +13,7 @@ import Users from './pages/admin/Users'
 import { AccessRequests, AuditHistory } from './pages/admin/EventLog'
 import Approvals from './pages/admin/Approvals'
 import Assignments from './pages/admin/Assignments'
+import DataViewer from './pages/admin/DataViewer'
 import AgentCenter from './pages/agent/AgentCenter'
 import SupportOverview from './pages/support/Overview'
 import AssignedCustomers from './pages/support/AssignedCustomers'
@@ -69,6 +70,7 @@ export default function App() {
         <Route path="/audit" element={<Guard need="audit:read"><AuditHistory /></Guard>} />
         <Route path="/approvals" element={<Guard need="access_requests:approve"><Approvals /></Guard>} />
         <Route path="/assignments" element={<Guard need="support_tasks:manage"><Assignments /></Guard>} />
+        <Route path="/data" element={<Guard need="overview:view"><DataViewer /></Guard>} />
         <Route path="/agents" element={<Guard need="agents:view"><AgentCenter /></Guard>} />
         {/* Task 05: Customer Support workspace (six sections; the server enforces support:work on every API call) */}
         <Route path="/support/overview" element={<Guard need="support:work"><SupportOverview /></Guard>} />

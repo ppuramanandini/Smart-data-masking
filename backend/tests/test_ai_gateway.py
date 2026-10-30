@@ -6,6 +6,7 @@ tests prove what WOULD be sent; no network call is made.
 
 from __future__ import annotations
 
+import httpx
 import pytest
 
 from app.core.config import Settings
@@ -134,16 +135,9 @@ def test_model_failure_is_reported_not_hidden():
 def test_groq_client_sends_key_only_in_header_and_hides_it_on_errors(monkeypatch):
     sent = {}
 
-    class Resp:
-        def raise_for_status(self):  # noqa: ANN202
-            return None
-
-        def json(self):  # noqa: ANN202
-            return {"choices": [{"message": {"content": "ok [PERSON_1]"}}]}
-
     def fake_post(url, *, headers, json, timeout):  # noqa: ANN001, ANN202, A002
         sent.update(url=url, headers=headers, json=json, timeout=timeout)
-        return Resp()
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok [PERSON_1]"}}]})
 
     monkeypatch.setattr(g.httpx, "post", fake_post)
     client = g.GroqClient(Settings(_env_file=None, groq_api_key="gsk-test-secret-value"))
@@ -159,3 +153,53 @@ def test_groq_client_sends_key_only_in_header_and_hides_it_on_errors(monkeypatch
         client.complete("sys", "user")
     assert "gsk-test-secret-value" not in str(exc.value) and exc.value.__cause__ is None
     assert "gsk-test-secret-value" not in repr(Settings(_env_file=None, groq_api_key="gsk-test-secret-value"))
+
+
+@pytest.mark.parametrize("make,kind", [
+    (lambda: httpx.Response(401, json={"error": {"message": "Invalid API Key gsk-test-secret-value"}}), "invalid_api_key"),
+    (lambda: httpx.Response(403, text="forbidden"), "invalid_api_key"),
+    (lambda: httpx.Response(429, headers={"retry-after": "30"}, text="slow down"), "rate_limited"),
+    (lambda: httpx.Response(404, text="model not found"), "model_not_found"),
+    (lambda: httpx.Response(503, text="overloaded"), "provider_error"),
+    (lambda: httpx.Response(200, text="not json"), "bad_response"),
+    (lambda: httpx.Response(200, json={"choices": []}), "bad_response"),
+])  # fmt: skip
+def test_groq_errors_are_classified_without_leaking(monkeypatch, make, kind):
+    calls = []
+    monkeypatch.setattr(g.httpx, "post", lambda *a, **k: calls.append(1) or make())
+    client = g.GroqClient(Settings(_env_file=None, groq_api_key="gsk-test-secret-value"))
+    with pytest.raises(g.ModelError) as exc:
+        client.complete("sys", "user")
+    assert exc.value.kind == kind and "gsk-test-secret-value" not in str(exc.value) and len(calls) == 1  # no retry
+
+
+@pytest.mark.parametrize("error,kind", [(httpx.ReadTimeout("t"), "timeout"), (httpx.ConnectTimeout("t"), "timeout"),
+                                        (httpx.ConnectError("refused"), "network_error")])  # fmt: skip
+def test_groq_timeouts_and_network_errors(monkeypatch, error, kind):
+    def boom(*a, **k):  # noqa: ANN002, ANN003, ANN202
+        raise error
+
+    monkeypatch.setattr(g.httpx, "post", boom)
+    with pytest.raises(g.ModelError) as exc:
+        g.GroqClient(Settings(_env_file=None, groq_api_key="gsk-test-secret-value", ai_timeout_seconds=3)).complete("s", "u")
+    assert exc.value.kind == kind
+
+
+def test_model_failures_are_reported_in_the_stage_with_a_safe_reason():
+    class Limited:
+        name = "fake:limited"
+
+        def complete(self, system, user):  # noqa: ANN001, ANN202
+            raise g.ModelError("rate_limited")
+
+    out, run = _pipeline(Limited())
+    assert out["status"] == "failed" and out["output"] is None and out["warnings"] == ["model_error:rate_limited"]
+    assert "rate-limiting" in run.stage("model").detail
+
+
+def test_diagnose_runs_the_full_pipeline_without_database():
+    model = Recorder("Card [CARD_1] is masked to protect [PERSON_1].")
+    gw = g.AiGateway(lambda: None, None, None, None, model)  # type: ignore[arg-type]
+    out = gw.diagnose("Synthetic: Asha Verma, card 4000 0012 3456 7899.")
+    assert out["status"] == "completed" and "4000 0012 3456 7899" not in model.calls[0][1]
+    assert "Asha Verma" in out["output"] and "4000 0012 3456 7899" not in out["output"]

@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import insert
 
-from app.models import Customer
-from app.models.enums import RoleCode
+from app.models import Customer, SupportTicket
+from app.models.enums import RoleCode, TicketPriority, TicketStatus
 from app.privacy import Principal
 from app.services.user_admin import LastAdministrator
 from tests.mysql.admin_env import ADMIN, API, NON_ADMIN, PW, VITE, make_env
@@ -32,8 +32,13 @@ def create(env, admin, **kw):  # noqa: ANN001, ANN003, ANN201
 
 
 def seed_customer(env) -> None:  # noqa: ANN001
+    # Task 07: support sees only assigned customers, so the customer gets an open case assigned to the test agent.
+    support_id, _ = env.user(RoleCode.SUPPORT)
     with env.engine.begin() as c:
-        c.execute(insert(Customer.__table__).values(**CUSTOMER))
+        cid = c.execute(insert(Customer.__table__).values(**CUSTOMER)).inserted_primary_key[0]
+        c.execute(insert(SupportTicket.__table__).values(ticket_ref="TKT-8001", customer_id=cid, assigned_to_user_id=support_id,
+                                                         subject="Card query", description="Synthetic case", status=TicketStatus.OPEN,
+                                                         priority=TicketPriority.LOW))  # fmt: skip
 
 
 # ======================================================================== policies

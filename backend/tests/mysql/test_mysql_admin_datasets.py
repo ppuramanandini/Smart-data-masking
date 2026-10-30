@@ -382,6 +382,12 @@ def test_imported_rows_are_read_through_the_privacy_engine(env):
     ds = env.upload(admin, "customers", customers_csv(1)).json()["dataset"]["id"]
     env.unsafe(admin, "POST", f"{ADMIN}/datasets/{ds}/import")
     support = env.login(RoleCode.SUPPORT)
+    # Task 07: support agents see only customers assigned to them; assign the imported customer with a task.
+    sid = env.user(RoleCode.SUPPORT)[0]
+    cid = env.scalar("SELECT id FROM customers")
+    r = env.unsafe(admin, "POST", f"{ADMIN}/support-tasks", json={"assignee_user_id": sid, "customer_id": cid, "task_type": "call",
+                                                                 "title": "Welcome call", "due_at": "2026-10-30T10:00:00"})  # fmt: skip
+    assert r.status_code == 201
     r = support.get(f"{API}/customers")
     assert r.status_code == 403 and r.json()["code"] == "data_access_denied"  # no policy: default deny
     env.unsafe(admin, "POST", f"{ADMIN}/policies", json={"role": "support", "resource": "customers", "field": "email",
@@ -407,7 +413,8 @@ def test_import_format_describes_the_controlled_mapping(env):
     fmt = env.login().get(f"{ADMIN}/datasets/import-format").json()
     assert fmt["max_upload_bytes"] == env.settings.dataset_max_upload_bytes and fmt["max_rows"] == env.settings.dataset_max_rows
     by_name = {r["resource"]: {c["name"]: c for c in r["columns"]} for r in fmt["resources"]}
-    assert set(by_name) == {"customers", "transactions", "support_tickets", "loans", "kyc_documents", "crm_notes"}
+    assert set(by_name) == {"customers", "transactions", "support_tickets", "loans", "kyc_documents", "crm_notes",
+                            "accounts", "fraud_alerts"}  # Task 07: the two new synthetic BFSI datasets are importable too
     assert "id" not in by_name["customers"] and by_name["customers"]["card_number"]["sensitivity"] == "high"
     assert by_name["transactions"]["customer_id"]["references"] == "customers"
     assert by_name["customers"]["segment"]["choices"] == ["retail", "premium", "sme"]

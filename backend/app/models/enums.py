@@ -274,3 +274,48 @@ class ExportStatus(enum.StrEnum):
     COMPLETED = "completed"
     DENIED = "denied"
     FAILED = "failed"
+
+
+# Task 07: synthetic BFSI datasets (accounts, fraud alerts)
+class AccountType(enum.StrEnum):
+    SAVINGS = "savings"
+    CURRENT = "current"
+    SALARY = "salary"
+    FIXED_DEPOSIT = "fixed_deposit"
+
+
+class AccountStatus(enum.StrEnum):
+    ACTIVE = "active"
+    DORMANT = "dormant"
+    FROZEN = "frozen"
+    CLOSED = "closed"
+
+
+class FraudAlertType(enum.StrEnum):
+    HIGH_VALUE = "high_value"
+    VELOCITY = "velocity"
+    GEO_ANOMALY = "geo_anomaly"
+    NEW_DEVICE = "new_device"
+    MERCHANT_RISK = "merchant_risk"
+    CARD_TESTING = "card_testing"
+
+
+class FraudSeverity(enum.StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class FraudAlertStatus(enum.StrEnum):
+    OPEN = "open"
+    INVESTIGATING = "investigating"
+    ESCALATED = "escalated"
+    CLOSED = "closed"
+
+
+class InvestigationStatus(enum.StrEnum):
+    NOT_STARTED = "not_started"
+    IN_PROGRESS = "in_progress"
+    CONFIRMED_FRAUD = "confirmed_fraud"
+    FALSE_POSITIVE = "false_positive"

@@ -5,6 +5,7 @@ import { renderApp } from '../../test/renderApp'
 import { access, fakeAdmin, makeDataset } from '../../test/fakeAdmin'
 import { ROLES, roleById } from '../../data/roles'
 import type { PolicyRule } from '../../services/admin'
+import type { FakeRoute } from '../../test/fakeApi'
 
 // Isolated UI tests for the Admin pages against the in-memory Admin API fake (src/test/fakeAdmin.ts).
 // Real persistence, enforcement and audit are covered by backend/tests/mysql and the live e2e check.
@@ -22,7 +23,7 @@ const rule = (id: number, patch: Partial<PolicyRule> = {}): PolicyRule => ({
 describe('Admin navigation and role boundaries', () => {
   const PAGES: [string, string][] = [
     ['Datasets', '/datasets'], ['PII Discovery', '/pii'], ['Policy Studio', '/policies'], ['Users & Roles', '/users'],
-    ['Access Requests', '/access'], ['Audit History', '/audit'], ['Agent Activity Center', '/agents'], ['Overview', '/overview'],
+    ['Access Requests', '/access'], ['Audit History', '/audit'], ['Agent Activity Center', '/agents'], ['Data Viewer', '/data'], ['Overview', '/overview'],
   ]
 
   it('every sidebar item opens its page', async () => {
@@ -308,5 +309,60 @@ describe('Audit History and Access Requests', () => {
     expect(await screen.findByText('Security alerts are not available')).toBeInTheDocument()
     expect(await screen.findByText('Denied, 24 h')).toBeInTheDocument()
     expect(screen.getAllByText(/req-2/).length).toBeGreaterThan(0) // request id shown for correlation
+  })
+})
+
+describe('Task 07: Data Viewer and role comparison', () => {
+  const dataRoute = (fa: ReturnType<typeof fakeAdmin>): FakeRoute => async (req) => {
+    const p = req.url.pathname
+    if (p === '/api/v1/customers') {
+      return new Response(JSON.stringify({ items: [{ id: 7, customer_ref: 'CUS-D0007', email: 'a••••@example.test' }], fields: { id: 'none', customer_ref: 'none', email: 'email' }, limit: 25, offset: 0, has_more: false }), { status: 200 })
+    }
+    if (p === '/api/v1/customers/7') return new Response(JSON.stringify({ item: { id: 7, customer_ref: 'CUS-D0007', email: 'a••••@example.test' }, fields: { id: 'none', customer_ref: 'none', email: 'email' } }), { status: 200 })
+    if (p === '/api/v1/fraud-alerts') return new Response(JSON.stringify({ items: [], fields: {}, limit: 25, offset: 0, has_more: false }), { status: 200 })
+    return fa.route(req)
+  }
+
+  it('lists records as the admin policy returns them, marks masked fields, and opens a record', async () => {
+    const fa = fakeAdmin()
+    const { fake } = renderApp('/data', 'admin', { routes: dataRoute(fa) })
+    const table = await screen.findByRole('table', { name: 'Customers records' })
+    expect(within(table).getByText('CUS-D0007')).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: /email/ })).toHaveTextContent('email') // masking strategy tag
+    expect(document.body.textContent).not.toContain('@example.test'.replace('example', 'real'))
+    await userEvent.click(within(table).getByRole('button', { name: 'Open record 7' }))
+    const drawer = await screen.findByRole('dialog', { name: 'Customers #7' })
+    expect(await within(drawer).findByText('customer_ref')).toBeInTheDocument()
+    await userEvent.click(within(drawer).getByRole('button', { name: /Close/ }))
+    await userEvent.selectOptions(screen.getByLabelText('Dataset'), 'fraud_alerts')
+    await waitFor(() => expect(fake.state.calls.some((c) => c.path === '/api/v1/fraud-alerts')).toBe(true))
+  })
+
+  it.each(['support', 'analyst'] as const)('%s cannot open the Data Viewer', async (id) => {
+    renderApp('/data', id, { routes: fakeAdmin().route })
+    await waitFor(() => expect(path()).toBe(roleById(id)!.home))
+  })
+
+  it('compares Admin, Support and Analyst rules per field and separates export from read', async () => {
+    const fa = fakeAdmin({
+      rules: [
+        rule(1, { role: 'admin', strategy: 'email' }),
+        rule(2, { role: 'support', strategy: 'email' }),
+        rule(3, { role: 'analyst', field: 'segment', strategy: 'none' }),
+        rule(4, { role: 'analyst', field: 'segment', operation: 'export', strategy: 'none' }),
+        rule(5, { role: 'analyst', strategy: 'redact', is_active: false }),
+      ],
+    })
+    renderApp('/policies', 'admin', { routes: fa.route })
+    const table = await screen.findByRole('table', { name: 'Role comparison for customers' }, { timeout: 5000 })
+    const row = (field: string) => within(table).getAllByRole('row').find((r) => within(r).queryByText(field, { selector: 'td.mono' }))!
+    await waitFor(() => expect(within(row('email')).getAllByText('email')).toHaveLength(3), { timeout: 5000 }) // field name + admin and support masked
+    expect(within(row('email')).getByText('inactive')).toBeInTheDocument() // analyst rule exists but is off
+    expect(within(row('email')).getByText('no export')).toBeInTheDocument()
+    expect(within(row('segment')).getAllByText('full')).toHaveLength(2) // analyst read + analyst export
+    expect(within(row('segment')).getByText(/filter\/aggregate/)).toBeInTheDocument()
+    expect(within(row('segment')).getAllByText('denied · no rule')).toHaveLength(2) // admin, support
+    await userEvent.click(within(row('email')).getByText('inactive'))
+    expect(screen.getByRole('dialog', { name: 'Edit rule #5' })).toBeInTheDocument()
   })
 })

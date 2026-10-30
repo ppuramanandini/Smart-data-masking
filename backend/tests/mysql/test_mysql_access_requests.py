@@ -124,8 +124,9 @@ def test_grant_shows_only_the_approved_fields_of_the_approved_record_to_the_requ
     grant_reads = [e for e in env.audit("data_access") if e["reason"] == f"temporary_grant:{rid}"]
     assert len(grant_reads) == 1 and grant_reads[0]["record_id"] == str(cust) and grant_reads[0]["actor_user_id"] == world["a_id"]
     # another record, another agent: nothing
-    assert _detail(a, world["customers"][2]).json()["granted"] == {}
-    assert _detail(world["b"], cust).json()["granted"] == {}
+    # Task 07: other records, and other agents, are outside the record scope altogether (404, nothing granted)
+    assert _detail(a, world["customers"][2]).status_code == 404
+    assert _detail(world["b"], cust).status_code == 404
     # list / search results never carry granted values
     assert "98765 43210" not in a.get(f"{SUPPORT}/records", params={"source": "nishjay_business", "table": "customers"}).text
     notes = a.get(f"{API}/notifications").json()["items"]

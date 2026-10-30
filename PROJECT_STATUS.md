@@ -1,6 +1,6 @@
 # NISHJAY — Project Status
 
-_Last updated: 2026-10-30 · Task 06 (Data Analyst workspace + Support theme alignment), on top of Task 05 (Customer Support Agent workspace), Task 04 / Stage B Prompt 2 (Admin dashboard integration) and Prompt 1 (Admin backend foundation), Task 03 (privacy protection services), Task 02 (privacy engine) and Task 01C (authentication & authorization)_
+_Last updated: 2026-10-30 · Task 07 (integrated BFSI demo, policy configuration, cross-role validation), on top of Task 06 (Data Analyst workspace + Support theme alignment), Task 05 (Customer Support Agent workspace), Task 04 / Stage B Prompt 2 (Admin dashboard integration) and Prompt 1 (Admin backend foundation), Task 03 (privacy protection services), Task 02 (privacy engine) and Task 01C (authentication & authorization)_
 
 | Part | State |
 |---|---|
@@ -17,6 +17,42 @@ _Last updated: 2026-10-30 · Task 06 (Data Analyst workspace + Support theme ali
 > Authentication decides *who* the caller is. Dataset permissions decide *which endpoints* they may call, and the
 > record scope decides *which rows*. The privacy engine decides *which fields, in what form*. The masking shown in the
 > non-admin workspaces is still a browser-side display of bundled synthetic records (see S-4).
+
+---
+
+## 0. Task 07 — Integrated BFSI demo, policy configuration and cross-role validation
+
+Walkthrough, policy matrix and judge script: [`docs/DEMO.md`](docs/DEMO.md). The branch is `task07-bfsi-demo-integration`, from `bc68165`.
+
+| Area | State |
+|---|---|
+| Schema | Migration **0008** (additive) adds `accounts` and `fraud_alerts`, and widens the resource CHECKs for temporary access and datasets. The downgrade is guarded. |
+| Synthetic data | `python -m app.demo plan / seed` generates 100 customers, 130 accounts, 1 500 transactions, 100 loans, 50 fraud alerts, 100 support cases and 100 KYC documents. The seed is deterministic, preview-first, refuses without `--yes`, refuses production, inserts only missing refs, creates no users and is audited. |
+| Policies | `python -m app.demo policies` writes 187 rules (Admin / Support / Analyst, read and export) through `PolicyAdminService`. Existing rules are never overwritten. |
+| Record scope | Support now sees **assigned customers only** (support task or case). Others return 404. Admin holds dataset gates on every business table; fields still need rules. |
+| Admin UI | New **Data Viewer** (`/data`): records as the admin policy returns them, with masking tags and record detail. Policy Studio adds a **Role comparison**: per field, the Admin / Support / Analyst read rules and the analyst export rule. |
+| AI | Groq errors are classified (`invalid_api_key`, `rate_limited`, `model_not_found`, `timeout`, `network_error`, …) with no retries. Support adds **Summarize** (server-built task context). `python -m app.demo ai-check` makes one synthetic call. The default model is now `openai/gpt-oss-20b`, because `llama-3.3-70b-versatile` is no longer listed by Groq's `/models` for this key. |
+| Real Groq call | **Verified once on 2026-10-30.** A synthetic prompt went through the gateway to `groq:openai/gpt-oss-20b`; the model saw only placeholders, validation passed and the output was restored. An earlier attempt with the old default model returned 404 (`model_not_found`). |
+| Development DB | `nishjay_dev` was backed up (`backups/nishjay_dev_rev0007_20261030_130608.sql`; dump complete, 23/23 tables) and then migrated 0007 → 0008. `alembic check` is clean and row counts are unchanged. **Not seeded and no policies applied.** That is an operator decision. |
+| Second admin | Created explicitly with `python -m app.cli create-admin` (hidden prompt). None is created automatically. |
+
+Tests on 2026-10-30:
+
+- **Backend:** `pytest --require-mysql` gives **1241 passed**.
+  - The first full run had 3 failures, all caused by the intended scope and permission changes.
+  - The tests were updated, not weakened: the customer is now assigned to the agent, and the permission list is extended.
+- **Frontend:** Vitest **156 passed**, `tsc` clean, `vite build` OK.
+- **Live e2e:** **23 passed**.
+  - The admin e2e now assigns the imported customer before the support read.
+  - The analyst e2e expects `accounts` and `fraud_alerts` among the permitted tables.
+  - The expected schema revision is 0008.
+
+Limitations:
+
+- Name detection is pattern-based, not NER.
+- Policy "version" means the rule id plus its `updated_at`.
+- Seeding needs existing support agents and loan officers for assignments.
+- Ruff is not installed in the local venv, so no Python lint was run.
 
 ---
 

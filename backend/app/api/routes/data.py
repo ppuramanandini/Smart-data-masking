@@ -100,7 +100,9 @@ _register("/support-tickets", "support_tickets", Permission.SUPPORT_TICKETS_READ
 _register("/loans", "loans", Permission.LOANS_READ, schemas.LoanOut, schemas.LoanQuery, "Loans")
 _register("/kyc-documents", "kyc_documents", Permission.KYC_DOCUMENTS_READ, schemas.KycDocumentOut, schemas.KycDocumentQuery, "KYC documents")
 _register("/crm-notes", "crm_notes", Permission.CRM_NOTES_READ, schemas.CrmNoteOut, schemas.CrmNoteQuery, "CRM notes")
+_register("/accounts", "accounts", Permission.ACCOUNTS_READ, schemas.AccountOut, schemas.AccountQuery, "Accounts")  # Task 07
+_register("/fraud-alerts", "fraud_alerts", Permission.FRAUD_ALERTS_READ, schemas.FraudAlertOut, schemas.FraudAlertQuery, "Fraud alerts")  # Task 07
 
 DATA_PATHS = tuple(
-    f"{PREFIX}{p}" for p in ("/customers", "/transactions", "/support-tickets", "/loans", "/kyc-documents", "/crm-notes")
+    f"{PREFIX}{p}" for p in ("/customers", "/transactions", "/support-tickets", "/loans", "/kyc-documents", "/crm-notes", "/accounts", "/fraud-alerts")
 )

@@ -57,7 +57,7 @@ def test_limits_mirror_every_value_check_constraint():
                 column = next(name for name in spec.columns if name in str(c.sqltext))
                 assert (resource, column) in ci._LIMITS, (resource, c.name)
                 checked += 1
-    assert checked == 6  # balance, amount, principal, interest rate, term, credit score
+    assert checked == 8  # balance, amount, principal, interest rate, term, credit score; Task 07: account balance, risk score
 
 
 def test_every_staff_reference_has_an_eligibility_rule():

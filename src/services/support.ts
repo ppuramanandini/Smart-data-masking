@@ -311,7 +311,7 @@ export const supportApi = {
   withdraw: (id: number) => api<AccessRequest>(`${S}/access-requests/${id}/revoke`, { method: 'POST' }),
 
   assistantStatus: (signal?: AbortSignal) => api<AssistantStatus>(`${S}/assistant/status`, { signal }),
-  assist: (body: { mode: AssistMode; prompt: string; table?: string | null; record_id?: number | null }) =>
+  assist: (body: { mode: AssistMode | 'summarize'; prompt: string; table?: string | null; record_id?: number | null; task_id?: number | null }) =>
     api<AssistResult>(`${S}/assistant`, { method: 'POST', body }),
 }
 

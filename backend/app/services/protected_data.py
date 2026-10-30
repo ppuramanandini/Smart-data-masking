@@ -32,6 +32,8 @@ from sqlalchemy import ColumnElement, Engine, Table, or_, select
 
 from app.auth.permissions import Permission, permissions_for
 from app.models.banking import CrmNote, Customer, KycDocument, Loan, SupportTicket, Transaction
+from app.models.bfsi import Account, FraudAlert
+from app.models.support import SupportTask
 from app.models.enums import AuditEventType, AuditOutcome, PrivacyOperation, RoleCode
 from app.privacy import AccessRequest, PrivacyEngine, Principal, Reason
 from app.privacy.catalog import CATALOG
@@ -69,26 +71,40 @@ class ResourceSpec:
     filters: frozenset[str] = frozenset()  # columns a list request may filter on (equality)
 
 
+def assigned_customers(column: str) -> Scope:
+    """Task 07: a support agent's rows are those of customers they work on (a task or a ticket assigned to them)."""
+
+    def scope(principal: Principal, table: Table) -> Sequence[ColumnElement[bool]]:
+        tasks = select(SupportTask.__table__.c.customer_id).where(SupportTask.__table__.c.assigned_to_user_id == principal.user_id)
+        tickets = select(SupportTicket.__table__.c.customer_id).where(SupportTicket.__table__.c.assigned_to_user_id == principal.user_id)
+        c = table.c[column]
+        return (or_(c.in_(tasks), c.in_(tickets)),)
+
+    return scope
+
+
 RESOURCES: dict[str, ResourceSpec] = {
     spec.name: spec
     for spec in (
+        # Task 07: support agents see only the customers assigned to them (and those customers' rows elsewhere);
+        # the administrator's dataset gates cover every table (fields still need explicit rules).
         ResourceSpec(
             "customers", Customer.__table__, Permission.CUSTOMERS_READ,
-            {r: all_rows for r in RoleCode}, frozenset({"segment", "risk_level"}),
+            {r: (assigned_customers("id") if r is RoleCode.SUPPORT else all_rows) for r in RoleCode}, frozenset({"segment", "risk_level"}),
         ),
         ResourceSpec(
             "transactions", Transaction.__table__, Permission.TRANSACTIONS_READ,
-            {RoleCode.SUPPORT: all_rows, RoleCode.ANALYST: all_rows, RoleCode.FRAUD: all_rows},
+            {RoleCode.ADMIN: all_rows, RoleCode.SUPPORT: assigned_customers("customer_id"), RoleCode.ANALYST: all_rows, RoleCode.FRAUD: all_rows},
             frozenset({"customer_id", "status", "txn_type", "channel", "is_flagged"}),
         ),
         ResourceSpec(
             "support_tickets", SupportTicket.__table__, Permission.SUPPORT_TICKETS_READ,
-            {RoleCode.SUPPORT: assigned_or_unassigned("assigned_to_user_id")},
+            {RoleCode.ADMIN: all_rows, RoleCode.SUPPORT: assigned_or_unassigned("assigned_to_user_id")},
             frozenset({"customer_id", "status", "priority"}),
         ),
         ResourceSpec(
             "loans", Loan.__table__, Permission.LOANS_READ,
-            {RoleCode.LOAN: assigned_or_unassigned("officer_user_id"), RoleCode.ANALYST: all_rows},
+            {RoleCode.ADMIN: all_rows, RoleCode.LOAN: assigned_or_unassigned("officer_user_id"), RoleCode.ANALYST: all_rows},
             frozenset({"customer_id", "status", "loan_type"}),
         ),
         ResourceSpec(
@@ -98,7 +114,18 @@ RESOURCES: dict[str, ResourceSpec] = {
         ),
         ResourceSpec(
             "crm_notes", CrmNote.__table__, Permission.CRM_NOTES_READ,
-            {RoleCode.SUPPORT: all_rows}, frozenset({"customer_id"}),
+            {RoleCode.ADMIN: all_rows, RoleCode.SUPPORT: assigned_customers("customer_id")}, frozenset({"customer_id"}),
+        ),
+        ResourceSpec(  # Task 07
+            "accounts", Account.__table__, Permission.ACCOUNTS_READ,
+            {RoleCode.ADMIN: all_rows, RoleCode.SUPPORT: assigned_customers("customer_id"), RoleCode.ANALYST: all_rows,
+             RoleCode.FRAUD: all_rows, RoleCode.LOAN: all_rows},
+            frozenset({"customer_id", "status", "account_type"}),
+        ),
+        ResourceSpec(  # Task 07
+            "fraud_alerts", FraudAlert.__table__, Permission.FRAUD_ALERTS_READ,
+            {RoleCode.ADMIN: all_rows, RoleCode.ANALYST: all_rows, RoleCode.FRAUD: all_rows},
+            frozenset({"customer_id", "severity", "status", "alert_type"}),
         ),
     )  # fmt: skip
 }

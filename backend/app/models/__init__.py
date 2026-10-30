@@ -2,6 +2,7 @@
 
 from app.db.base import Base
 from app.models.analyst import AnalystExport, AnalystQueryRun, AnalystSavedQuery
+from app.models.bfsi import Account, FraudAlert
 from app.models.banking import CrmNote, Customer, KycDocument, Loan, SupportTicket, Transaction
 from app.models.datasets import Dataset, DatasetPiiFinding, DatasetStagingRow
 from app.models.identity import Role, User
@@ -14,5 +15,5 @@ __all__ = [
     "DatasetStagingRow", "KycDocument", "Loan", "LoginAttempt", "PrivacyPolicyRule", "Role",
     "SupportTicket", "Transaction", "User",
     "Notification", "SupportTask", "SupportTaskNote", "TemporaryAccessRequest",
-    "AnalystExport", "AnalystQueryRun", "AnalystSavedQuery",
+    "AnalystExport", "AnalystQueryRun", "AnalystSavedQuery", "Account", "FraudAlert",
 ]  # fmt: skip
