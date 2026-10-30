@@ -75,6 +75,23 @@ READ: dict[str, dict[str, dict[str, tuple[str, int | None, int | None]]]] = {
         "fraud_alerts": {f: N for f in ("id", "alert_ref", "transaction_id", "customer_id", "alert_type", "risk_score", "severity",
                                         "status", "investigation_status", "detected_at")},
     },
+    # Task 08: the fraud investigator. Transactions and alerts are visible unmasked (the deterministic checks compute on
+    # them); identity and contact data stay masked; no income or credit score; free text sanitised; no export rules.
+    "fraud": {
+        "customers": {"id": N, "customer_ref": N, "full_name": NAME1, "phone": LAST4_PHONE, "email": EMAIL1, "account_number": LAST4_ACCOUNT,
+                      "card_number": LAST4_ACCOUNT, "balance": N, "segment": N, "risk_level": N},
+        "accounts": {"id": N, "account_ref": N, "customer_id": N, "account_number": LAST4_ACCOUNT, "account_type": N, "balance": N,
+                     "branch_code": N, "status": N, "opened_at": N},
+        "transactions": {f: N for f in ("id", "txn_ref", "customer_id", "txn_type", "channel", "amount", "currency", "counterparty",
+                                         "status", "is_flagged", "occurred_at")},
+        "fraud_alerts": {f: N for f in ("id", "alert_ref", "transaction_id", "customer_id", "alert_type", "risk_score", "severity",
+                                        "status", "investigation_status", "detected_at")},
+        "loans": {"id": N, "loan_ref": N, "customer_id": N, "loan_type": N, "principal_amount": N, "status": N, "applied_at": N},
+        "support_tickets": {"id": N, "ticket_ref": N, "customer_id": N, "subject": N, "description": SAN, "status": N, "priority": N,
+                            "resolved_at": N},
+        "kyc_documents": {"id": N, "document_ref": N, "customer_id": N, "document_type": N, "document_number": LAST4_ACCOUNT,
+                          "status": N, "submitted_at": N, "verified_at": N},
+    },
 }  # fmt: skip
 
 # Analyst exports: non-personal fields only (the engine forbids unmasked export of personal data). Fields that are

@@ -31,10 +31,11 @@ export const DEFAULT_ACCOUNTS: FakeAccount[] = [
 ]
 
 const PERMS: Record<string, string[]> = {
-  admin: ['access_requests:approve', 'agents:view', 'audit:read', 'datasets:manage', 'overview:view', 'policies:manage', 'session:read', 'sessions:revoke', 'support_tasks:manage', 'users:manage'],
+  admin: ['access_requests:approve', 'agents:view', 'audit:read', 'datasets:manage', 'overview:view', 'policies:manage', 'session:read', 'sessions:revoke', 'support_tasks:manage', 'users:manage', 'fraud_cases:manage', 'knowledge:view', 'knowledge:manage'],
   support: ['session:read', 'support:work'],
   analyst: ['analyst:export', 'analyst:query', 'analyst:save_queries', 'analyst:work', 'session:read'],
-  fraud: ['session:read', 'workspace:view'],
+  // Task 08: the fraud investigator's own workspace (mirrors app/auth/permissions.py)
+  fraud: ['session:read', 'fraud:work', 'fraud:execute', 'fraud:batch_execute', 'fraud:resolve', 'knowledge:view', 'knowledge:manage'],
   loan: ['session:read', 'workspace:view'],
 }
 

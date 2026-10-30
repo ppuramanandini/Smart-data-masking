@@ -65,7 +65,7 @@ def test_migration_0008_tables_checks_and_guarded_downgrade(mysql_url, mysql_eng
     reset_schema(mysql_url, mysql_engine)
     try:
         with mysql_engine.connect() as c:
-            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == HEAD_REVISION == "0008"
+            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == HEAD_REVISION  # 0008 or later (Task 08 added 0009)
         assert {"accounts", "fraud_alerts"} <= set(inspect(mysql_engine).get_table_names())
         with mysql_engine.begin() as c:
             cid = c.execute(text("INSERT INTO customers (customer_ref, full_name, phone, email, account_number, balance, segment, risk_level)"
@@ -82,6 +82,8 @@ def test_migration_0008_tables_checks_and_guarded_downgrade(mysql_url, mysql_eng
             c.exec_driver_sql(f"INSERT INTO accounts (account_ref, customer_id, account_number, account_type, balance, branch_code, status, opened_at) VALUES ('A3', {cid}, '1', 'savings', 5, 'B', 'active', NOW())")
         with pytest.raises(RuntimeError, match="accounts contains rows"):
             command.downgrade(alembic_config(mysql_url), "0007")
+        # Task 08: downgrading from head first removes the (empty) 0009 tables, then 0008 refuses: back to head.
+        command.upgrade(alembic_config(mysql_url), "head")
         command.check(alembic_config(mysql_url))
         command.downgrade(alembic_config(mysql_url, allow_data_loss=True), "0007")
         assert not {"accounts", "fraud_alerts"} & set(inspect(mysql_engine).get_table_names())
@@ -160,7 +162,7 @@ def test_cli_previews_and_refuses_without_yes(env, monkeypatch, capsys):
     _, email = env.user(RoleCode.ADMIN)
     assert demo_main(["plan"]) == 0
     out = capsys.readouterr().out
-    assert "nishjay_test" in out and "customers" in out and "187 rules" in out
+    assert "nishjay_test" in out and "customers" in out and "250 rules" in out  # Task 08: + 63 fraud investigator rules
     assert demo_main(["seed", "--actor-email", email]) == 2 and "Preview only" in capsys.readouterr().out
     assert demo_main(["policies", "--actor-email", "nobody@nishjay.test"]) == 3
     assert env.scalar("SELECT COUNT(*) FROM customers") == 0 and env.scalar("SELECT COUNT(*) FROM privacy_policy_rules") == 0
@@ -175,11 +177,11 @@ def test_policy_matrix_creates_only_missing_rules_and_is_audited(env):
         c.exec_driver_sql("INSERT INTO privacy_policy_rules (role_code, resource, field_name, operation, effect, strategy)"
                           " VALUES ('support', 'customers', 'full_name', 'read', 'allow', 'redact')")  # fmt: skip
     p = policies.plan(env.engine)
-    assert p["total"] == 187 and len(p["create"]) == 186 and len(p["kept_different"]) == 1
-    assert _policies(env, admin_id) == 186 and _policies(env, admin_id) == 0
+    assert p["total"] == 250 and len(p["create"]) == 249 and len(p["kept_different"]) == 1  # Task 08: + 63 fraud rules
+    assert _policies(env, admin_id) == 249 and _policies(env, admin_id) == 0
     assert env.scalar("SELECT strategy FROM privacy_policy_rules WHERE role_code='support' AND field_name='full_name' AND resource='customers'") == "redact"
     events = env.audit("policy_changed")
-    assert len(events) == 186 and {e["actor_user_id"] for e in events} == {admin_id}
+    assert len(events) == 249 and {e["actor_user_id"] for e in events} == {admin_id}
     assert all(e["reason"].startswith("created:") for e in events)  # created:<role>:<field>
 
 

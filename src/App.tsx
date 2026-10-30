@@ -26,6 +26,14 @@ import AnalystRecords from './pages/analyst/Records'
 import AnalystMasking from './pages/analyst/Masking'
 import AnalystAssistant from './pages/analyst/Assistant'
 import AnalystActivity from './pages/analyst/Activity'
+import FraudOverview from './pages/fraud/Overview'
+import FraudRecords from './pages/fraud/Records'
+import FraudTickets from './pages/fraud/Tickets'
+import KnowledgeBase from './pages/fraud/Knowledge'
+import FraudMasking from './pages/fraud/Masking'
+import FraudAssistant from './pages/fraud/Assistant'
+import FraudActivity from './pages/fraud/Activity'
+import FraudOversight from './pages/admin/FraudOversight'
 import RoleHome from './pages/RoleHome'
 
 // Route guards decide what to SHOW. They are not a security boundary: the backend enforces
@@ -85,6 +93,16 @@ export default function App() {
         <Route path="/analyst/masking" element={<Guard need="analyst:work"><AnalystMasking /></Guard>} />
         <Route path="/analyst/assistant" element={<Guard need="analyst:work"><AnalystAssistant /></Guard>} />
         <Route path="/analyst/activity" element={<Guard need="analyst:work"><AnalystActivity /></Guard>} />
+        {/* Task 08: Fraud Investigator workspace (seven sections; the server enforces fraud:* / knowledge:* on every API call) */}
+        <Route path="/fraud/overview" element={<Guard need="fraud:work"><FraudOverview /></Guard>} />
+        <Route path="/fraud/records" element={<Guard need="fraud:work"><FraudRecords /></Guard>} />
+        <Route path="/fraud/tickets" element={<Guard need="fraud:work"><FraudTickets /></Guard>} />
+        <Route path="/fraud/knowledge" element={<Guard need="knowledge:view"><KnowledgeBase /></Guard>} />
+        <Route path="/fraud/masking" element={<Guard need="fraud:work"><FraudMasking /></Guard>} />
+        <Route path="/fraud/assistant" element={<Guard need="fraud:work"><FraudAssistant /></Guard>} />
+        <Route path="/fraud/activity" element={<Guard need="fraud:work"><FraudActivity /></Guard>} />
+        <Route path="/fraud-cases" element={<Guard need="fraud_cases:manage"><FraudOversight /></Guard>} />
+        <Route path="/knowledge" element={<Guard need="knowledge:manage"><KnowledgeBase admin /></Guard>} />
         <Route path="/workspace" element={<Guard need="workspace:view"><RoleHome /></Guard>} />
       </Route>
       <Route path="*" element={<Navigate to="/login" replace />} />

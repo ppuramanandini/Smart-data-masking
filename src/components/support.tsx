@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, Bell, CheckCircle2, Circle, CircleSlash, Database, Download, KeyRound, Save, ShieldAlert, ShieldCheck, UserPlus, XCircle, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, Bell, BookOpen, CheckCircle2, Circle, CircleSlash, Database, Download, KeyRound, Layers, PlayCircle, Save, ShieldAlert, ShieldCheck, UserPlus, XCircle, type LucideIcon } from 'lucide-react'
 import { useAuth } from '../services/auth'
 import { Badge } from './ui'
 import { fmtDate, humanize } from './admin'
@@ -66,6 +66,7 @@ const NOTE_ICON: Record<NotificationItem['category'], LucideIcon> = {
   assignment: UserPlus, case_update: Bell, access_request: KeyRound, access_decision: ShieldCheck,
   access_expired: XCircle, blind_check: CheckCircle2, denied: ShieldAlert,
   query_result: Database, export: Download, inference_risk: AlertTriangle, saved_query: Save, source_down: XCircle,
+  fraud_case: ShieldAlert, investigation: PlayCircle, batch: Layers, knowledge: BookOpen, // Task 08
 }
 
 /** Persisted notifications; clicking one marks it read and opens its target (which re-checks access). */

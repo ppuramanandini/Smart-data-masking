@@ -20,6 +20,9 @@ cryptography==50.0.2
 # --- Authentication (Task 01C): Argon2id password hashing ---
 argon2-cffi==25.1.0
 
+# --- Task 08: PDF text extraction for the Knowledge Base (pure Python, no native code) ---
+pypdf==6.20.1
+
 # --- Tests ---
 pytest==9.1.1
 httpx==0.28.1

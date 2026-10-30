@@ -86,7 +86,11 @@ function EffectiveMasking() {
 
 const STATUSES: ('' | AccessStatus)[] = ['', 'pending', 'approved', 'rejected', 'expired', 'revoked']
 
-export function Requests({ openNew, highlight, client = supportApi, showCase = true }: { openNew: boolean; highlight: number | null; client?: RequestsClient; showCase?: boolean }) {
+export function Requests({ openNew, highlight, client = supportApi, showCase = true, renderForm }: {
+  openNew: boolean; highlight: number | null; client?: RequestsClient; showCase?: boolean
+  /** Task 08: a workspace-specific request form (e.g. the investigator's, tied to a fraud case). */
+  renderForm?: (done: { onCreated: (r: AccessRequest) => void; onCancel: () => void }) => React.ReactNode
+}) {
   const [status, setStatus] = useState<'' | AccessStatus>('')
   const [offset, setOffset] = useState(0)
   const [form, setForm] = useState(openNew)
@@ -100,7 +104,9 @@ export function Requests({ openNew, highlight, client = supportApi, showCase = t
           {!form && <button className="btn btn-primary btn-sm" onClick={() => { setForm(true); setCreated(null) }}><KeyRound size={13} /> Request Temporary Access</button>}
         </div>
         {created && <div className="notice ok" role="status">Request #{created.id} submitted. It is pending: two different approvers must approve before anything is shown.</div>}
-        {form && <AccessRequestForm client={client} showCase={showCase} onCancel={() => setForm(false)} onCreated={(r) => { setCreated(r); setForm(false); list.reload() }} />}
+        {form && (renderForm
+          ? renderForm({ onCancel: () => setForm(false), onCreated: (r) => { setCreated(r); setForm(false); list.reload() } })
+          : <AccessRequestForm client={client} showCase={showCase} onCancel={() => setForm(false)} onCreated={(r) => { setCreated(r); setForm(false); list.reload() }} />)}
       </section>
       <section className="card">
         <div className="toolbar">

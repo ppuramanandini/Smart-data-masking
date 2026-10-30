@@ -25,6 +25,8 @@ export interface ErrorDetails {
   errors?: ProblemDetail[]
   refId?: number
   errorCount?: number
+  /** Task 08: a fixed reason code (e.g. why an uploaded document was rejected). */
+  reason?: string
 }
 
 export class ApiError extends Error {
@@ -142,6 +144,7 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
     errors: Array.isArray(body.errors) ? (body.errors as ProblemDetail[]) : undefined,
     refId: typeof body.ref_id === 'number' ? body.ref_id : undefined,
     errorCount: typeof body.error_count === 'number' ? body.error_count : undefined,
+    reason: typeof (body as { reason?: unknown }).reason === 'string' ? (body as { reason: string }).reason : undefined,
   }
   const error = new ApiError(res.status, code, message, Number.isFinite(retry) && retry > 0 ? retry : undefined, details)
 

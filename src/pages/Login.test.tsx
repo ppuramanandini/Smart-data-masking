@@ -67,8 +67,9 @@ describe('Login page', () => {
     await u.type(await formReady(), 'fraud@nishjay.demo')
     await u.type(screen.getByLabelText('Password'), TEST_PASSWORD)
     await u.click(screen.getByRole('button', { name: /Sign in/ }))
-    expect(await screen.findByText('Fraud Investigator workspace', {}, SLOW)).toBeInTheDocument()
-    expect(path()).toBe('/workspace')
+    // Task 08: the fraud investigator's home is its own workspace
+    expect(await screen.findByRole('heading', { level: 1, name: 'Overview' }, SLOW)).toBeInTheDocument()
+    expect(path()).toBe('/fraud/overview')
     expect(screen.queryByRole('button', { name: 'Fill demo login' })).toBeNull()
   })
 

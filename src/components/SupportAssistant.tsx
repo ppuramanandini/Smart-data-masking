@@ -129,6 +129,7 @@ export function AssistantWorkspace({ compact, initialMode, initialPrompt, initia
 
 function ExchangeView({ x }: { x: Exchange }) {
   const r = x.result
+  const sources = (r as { sources?: { title: string; version: number; ordinal: number; page: number | null }[] }).sources
   const [draft, setDraft] = useState(r.output ?? '')
   const [editing, setEditing] = useState(false)
   const [reviewed, setReviewed] = useState(false)
@@ -150,6 +151,15 @@ function ExchangeView({ x }: { x: Exchange }) {
       <button className="btn btn-ghost btn-sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}>Privacy Processing {open ? '▾' : '▸'}</button>
       {open && <StageList stages={r.stages} />}
       {r.warnings.length > 0 && <ul className="problems">{r.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
+      {/* Task 08: sources the SERVER retrieved for this answer (never the model's own claims) */}
+      {sources && (
+        <div className="small" aria-label="Cited sources">
+          <strong>Sources retrieved by the server:</strong>{' '}
+          {sources.length
+            ? sources.map((s, i) => <span key={i} className="mono">[{i + 1}] {s.title} v{s.version} §{s.ordinal}{s.page ? ` p.${s.page}` : ''}{' '}</span>)
+            : <span className="muted">no relevant approved knowledge source was retrieved</span>}
+        </div>
+      )}
       {r.output !== null && (
         <div className="draft">
           {editing ? (

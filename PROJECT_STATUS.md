@@ -1,6 +1,6 @@
 # NISHJAY — Project Status
 
-_Last updated: 2026-10-30 · Task 07 (integrated BFSI demo, policy configuration, cross-role validation), on top of Task 06 (Data Analyst workspace + Support theme alignment), Task 05 (Customer Support Agent workspace), Task 04 / Stage B Prompt 2 (Admin dashboard integration) and Prompt 1 (Admin backend foundation), Task 03 (privacy protection services), Task 02 (privacy engine) and Task 01C (authentication & authorization)_
+_Last updated: 2026-10-30 · Task 08 (Fraud Investigator workspace), on top of Task 07 (integrated BFSI demo, policy configuration, cross-role validation), Task 06 (Data Analyst workspace + Support theme alignment), Task 05 (Customer Support Agent workspace), Task 04 / Stage B Prompt 2 (Admin dashboard integration) and Prompt 1 (Admin backend foundation), Task 03 (privacy protection services), Task 02 (privacy engine) and Task 01C (authentication & authorization)_
 
 | Part | State |
 |---|---|
@@ -17,6 +17,54 @@ _Last updated: 2026-10-30 · Task 07 (integrated BFSI demo, policy configuration
 > Authentication decides *who* the caller is. Dataset permissions decide *which endpoints* they may call, and the
 > record scope decides *which rows*. The privacy engine decides *which fields, in what form*. The masking shown in the
 > non-admin workspaces is still a browser-side display of bundled synthetic records (see S-4).
+
+---
+
+## 0. Task 08 — Fraud Investigator workspace
+
+Branch `task08-fraud-investigator-workspace` from `6805d2a`.
+
+Documents:
+
+- [`docs/FRAUD_INVESTIGATOR.md`](docs/FRAUD_INVESTIGATOR.md)
+- [`docs/INVESTIGATION_AGENT_ARCHITECTURE.md`](docs/INVESTIGATION_AGENT_ARCHITECTURE.md)
+- [`docs/KNOWLEDGE_BASE_RAG.md`](docs/KNOWLEDGE_BASE_RAG.md)
+- [`docs/FRAUD_DEMO.md`](docs/FRAUD_DEMO.md)
+
+| Area | State |
+|---|---|
+| Role and permissions | Role `fraud`, with `fraud:work`, `fraud:execute`, `fraud:batch_execute` and `fraud:resolve`. Shared with admin: `knowledge:view`, `knowledge:manage`. Admin only: `fraud_cases:manage`. The fraud role also gained the `loans` and `support_tickets` read gates. It no longer uses the mock `/workspace` page. |
+| UI | Seven sections under `/fraud/*`. Execution and batch panels live inside Investigation Tickets. Admin gains *Fraud Oversight* and *Knowledge Base*. Admin tokens, frame, bell, profile menu and floating assistant are shared. |
+| Tickets | `fraud_cases`: one per fraud alert, with no duplicated alert data. Statuses and transitions are enforced on the server. Eligibility is computed on the server: Agent Executable, Human Required, Awaiting Evidence, Blocked. |
+| Execution | A versioned deterministic workflow (`fraud-investigation/1.0`) runs in a MySQL-backed worker. Work is claimed with SKIP LOCKED and executed as the requesting investigator. Events are persisted and streamed over SSE. Idempotency keys, one active run per ticket (UNIQUE), safe cancellation, timeout, retry limit and restart recovery are all in place. |
+| Decisions | Nine documented checks, with versioned rules. The evaluation has six explicit automated-resolution conditions. The risk score is a documented weighted sum, not a probability. A language model never decides anything. |
+| Batches | Validated before starting. One item runs at a time and the next is re-validated before it starts. Pause, resume and cancel are supported, one batch per investigator. The summary is computed from the execution records. |
+| Knowledge Base | PDF (pypdf 6.20.1), DOCX and TXT. Uploads are validated (content, size, active content, ZIP bombs, path traversal, XXE). PII is replaced and instruction-like text neutralised before storage. Passages are chunked with page and section. Retrieval uses sparse feature-hashed vectors with BM25 in MySQL: lexical, **not neural**. Access is checked at retrieval, versions are kept, and archived documents are excluded. Citations are recorded in runs and assistant answers. |
+| Assistant | Eight fraud modes through the existing privacy gateway. Context is built on the server, retrieved passages are quoted as untrusted, and the sources shown are the ones actually retrieved. The assistant has no write path. |
+| Temporary access | The existing dual-approval engine, optionally tied to the investigator's own case (`fraud_case_id`) with an evidence purpose. |
+| Migration | **0009**, additive, with a guarded downgrade. |
+| Fixes | The dataset import rejected every `fraud_alerts.transaction_id` as an unknown reference (Task 07 bug). Temporary access to `accounts` and `fraud_alerts` raised a server error. |
+| Development DB | Backed up (`backups/nishjay_dev_rev0008_20261030_163133.sql`; dump complete, 25/25 tables). Migrated 0008 → 0009; `alembic check` is clean; existing row counts are unchanged. The Task 07 demo data present there was seeded by the operator between tasks. **No fraud cases, knowledge documents, fraud policy rules or fraud user were added by Task 08.** |
+
+**Tests (2026-10-30):**
+
+- **Backend:** `pytest --require-mysql` gave 1330 passed and 1 failed.
+  - The failure is the Task 07 0008-downgrade test. With head now at 0009, downgrading drops the empty 0009 tables before 0008 refuses.
+  - The test now re-upgrades before `alembic check`. That file was rerun: 9 passed.
+  - New tests: 65 unit (`test_fraud_units.py`) and 25 MySQL (`test_mysql_fraud.py`).
+- **Frontend:** Vitest 171/171 with `--maxWorkers=4`.
+  - In a fully parallel run on this machine, three existing multi-page navigation tests exceeded the 5-second timeout. They pass alone in about 2 seconds.
+  - `tsc` is clean and `vite build` is OK.
+- **Live e2e:** 28/28, including 5 fraud tests: real worker, Knowledge Base indexing, SSE through the Vite proxy.
+
+**Limitations:**
+
+- No external bank intelligence: location and device checks are reported as not applicable.
+- Retrieval is lexical, with no neural embeddings.
+- No calibrated confidence.
+- A ticket has a single owner.
+- The SSE stream polls MySQL every 0.5 s per open stream.
+- Ruff is not installed, so no Python lint was run.
 
 ---
 

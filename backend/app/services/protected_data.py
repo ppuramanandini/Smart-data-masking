@@ -99,12 +99,13 @@ RESOURCES: dict[str, ResourceSpec] = {
         ),
         ResourceSpec(
             "support_tickets", SupportTicket.__table__, Permission.SUPPORT_TICKETS_READ,
-            {RoleCode.ADMIN: all_rows, RoleCode.SUPPORT: assigned_or_unassigned("assigned_to_user_id")},
+            {RoleCode.ADMIN: all_rows, RoleCode.SUPPORT: assigned_or_unassigned("assigned_to_user_id"), RoleCode.FRAUD: all_rows},  # fraud: Task 08
             frozenset({"customer_id", "status", "priority"}),
         ),
         ResourceSpec(
             "loans", Loan.__table__, Permission.LOANS_READ,
-            {RoleCode.ADMIN: all_rows, RoleCode.LOAN: assigned_or_unassigned("officer_user_id"), RoleCode.ANALYST: all_rows},
+            {RoleCode.ADMIN: all_rows, RoleCode.LOAN: assigned_or_unassigned("officer_user_id"), RoleCode.ANALYST: all_rows,
+             RoleCode.FRAUD: all_rows},  # fraud: Task 08
             frozenset({"customer_id", "status", "loan_type"}),
         ),
         ResourceSpec(

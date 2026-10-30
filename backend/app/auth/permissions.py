@@ -48,6 +48,14 @@ class Permission(enum.StrEnum):
     ANALYST_QUERY = "analyst:query"  # validate / run read-only SQL and natural-language queries, visualise results
     ANALYST_EXPORT = "analyst:export"  # CSV / Excel export (each field also needs an EXPORT policy rule)
     ANALYST_SAVE_QUERIES = "analyst:save_queries"  # own saved queries (create, edit, delete, rerun)
+    # Task 08: Fraud Investigator workspace (fraud role) and its administration
+    FRAUD_WORK = "fraud:work"  # /api/v1/fraud: overview, cases (own + unassigned queue), records, masking, access requests, AI, activity
+    FRAUD_EXECUTE = "fraud:execute"  # request / cancel / retry an investigation execution on an OWN, eligible case
+    FRAUD_BATCH_EXECUTE = "fraud:batch_execute"  # validate and run a sequential batch of own, eligible cases
+    FRAUD_RESOLVE = "fraud:resolve"  # record the final decision on an own case in human review or escalation
+    FRAUD_CASES_MANAGE = "fraud_cases:manage"  # /api/v1/admin/fraud-cases: create cases from alerts, assign, set priority
+    KNOWLEDGE_VIEW = "knowledge:view"  # list knowledge documents and retrieve passages the role is allowed to see
+    KNOWLEDGE_MANAGE = "knowledge:manage"  # upload, reprocess and archive knowledge documents
 
 
 _NON_ADMIN = frozenset({Permission.SESSION_READ, Permission.WORKSPACE_VIEW})
@@ -77,6 +85,11 @@ ROLE_PERMISSIONS: dict[RoleCode, frozenset[Permission]] = {
             Permission.USERS_MANAGE,
             Permission.SUPPORT_TASKS_MANAGE,
             Permission.ACCESS_APPROVE,
+            # Task 08: oversight of fraud investigations (assignment, priority) and the knowledge base. The administrator
+            # does not execute investigations or decide cases.
+            Permission.FRAUD_CASES_MANAGE,
+            Permission.KNOWLEDGE_VIEW,
+            Permission.KNOWLEDGE_MANAGE,
         }
     ),
     # Task 05: the support agent works in the Customer Support workspace (no bundled-mock workspace page).
@@ -88,9 +101,12 @@ ROLE_PERMISSIONS: dict[RoleCode, frozenset[Permission]] = {
                                  Permission.ANALYST_EXPORT, Permission.ANALYST_SAVE_QUERIES})
     | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.LOANS_READ, Permission.ACCOUNTS_READ,
        Permission.FRAUD_ALERTS_READ},
-    RoleCode.FRAUD: _NON_ADMIN
+    # Task 08: the fraud investigator works in the Fraud Investigator workspace (no bundled-mock workspace page). Loans and
+    # support cases are related evidence of an investigation (fields still need explicit policy rules).
+    RoleCode.FRAUD: frozenset({Permission.SESSION_READ, Permission.FRAUD_WORK, Permission.FRAUD_EXECUTE, Permission.FRAUD_BATCH_EXECUTE,
+                               Permission.FRAUD_RESOLVE, Permission.KNOWLEDGE_VIEW, Permission.KNOWLEDGE_MANAGE})
     | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.KYC_DOCUMENTS_READ, Permission.ACCOUNTS_READ,
-       Permission.FRAUD_ALERTS_READ},
+       Permission.FRAUD_ALERTS_READ, Permission.LOANS_READ, Permission.SUPPORT_TICKETS_READ},
     RoleCode.LOAN: _NON_ADMIN | {Permission.CUSTOMERS_READ, Permission.LOANS_READ, Permission.KYC_DOCUMENTS_READ, Permission.ACCOUNTS_READ},
 }
 

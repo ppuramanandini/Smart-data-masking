@@ -12,18 +12,24 @@ access (with the Admin pages Access Approvals and Support Assignments) and a pri
 through `/api/v1/support`. Still synthetic or simulated: the **Agent Activity Center**, the admin's mock assistant
 panel and the fraud / loan workspaces. **Task 06: the Data Analyst workspace is fully integrated** (five sections under
 `/analyst/*`): validated read-only SQL and natural-language queries, server-side masking, small-group protection, charts,
-CSV/Excel exports, saved queries, temporary access and the AI assistant, all through `/api/v1/analyst`. See `PROJECT_STATUS.md`.
+CSV/Excel exports, saved queries, temporary access and the AI assistant, all through `/api/v1/analyst`. **Task 08: the Fraud
+Investigator workspace is fully integrated** (seven sections under `/fraud/*`): investigation tickets with server-computed
+eligibility, individual and sequential batch runs of a deterministic investigation workflow executed by a backend worker, live
+progress over Server-Sent Events, human decisions, a Knowledge Base (PDF / DOCX / TXT ingestion and cited retrieval), dual-approval
+evidence access and the AI assistant, all through `/api/v1/fraud` and `/api/v1/knowledge` (admin oversight: Fraud Oversight and
+Knowledge Base pages). See `docs/FRAUD_INVESTIGATOR.md` and `PROJECT_STATUS.md`. Only the loan workspace is still a placeholder.
 
 ## Tests
 
 ```bash
-npm test             # unit/component tests (Vitest + RTL); in-memory API fakes in src/test/fakeAdmin.ts, fakeSupport.ts and fakeAnalyst.ts
+npm test             # unit/component tests (Vitest + RTL); in-memory API fakes in src/test/fakeAdmin.ts, fakeSupport.ts, fakeAnalyst.ts, fakeFraud.ts
 npm run typecheck
 npm run build
 npm run test:e2e     # LIVE: the frontend's API client against real FastAPI + the MySQL *_test database (see below)
 ```
 
-The live e2e checks (`src/e2e/admin.e2e.ts`, `analyst.e2e.ts`, `support.e2e.ts`) need three terminals and NEVER use `nishjay_dev`:
+The live e2e checks (`src/e2e/admin.e2e.ts`, `analyst.e2e.ts`, `fraud.e2e.ts`, `support.e2e.ts`) need three terminals and NEVER use `nishjay_dev`
+(the e2e backend also runs the in-process investigation worker, `INVESTIGATION_WORKER=embedded`):
 
 ```bash
 # backend/ : reset the *_test database, create synthetic e2e accounts, then serve it on 127.0.0.1:8010 (APP_ENV=test)

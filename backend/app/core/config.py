@@ -97,6 +97,26 @@ class Settings(BaseSettings):
     analyst_min_group_size: int = Field(default=5, ge=2, le=100)  # aggregates: smaller groups are suppressed
     analyst_queries_per_10_min: int = Field(default=60, ge=1, le=10_000)
 
+    # --- Fraud investigations (Task 08) ---
+    # Where executions and knowledge-document processing run. "auto": a worker thread inside the API process, except
+    # under APP_ENV=test (tests drive the worker explicitly); "embedded": always in-process; "external": only a separate
+    # `python -m app.fraud.worker` process picks up work. All state is in MySQL, so a restart never loses a queued run.
+    investigation_worker: Literal["auto", "embedded", "external"] = "auto"
+    investigation_poll_seconds: float = Field(default=1.0, ge=0.1, le=30)
+    investigation_timeout_seconds: int = Field(default=120, ge=5, le=3600)  # one execution, start to finish
+    investigation_stale_seconds: int = Field(default=90, ge=10, le=3600)  # running without a heartbeat -> interrupted
+    investigation_max_retries: int = Field(default=3, ge=0, le=20)
+    investigation_max_batch: int = Field(default=50, ge=1, le=500)
+    # Optional pause between workflow steps so live progress can be followed in a demo. 0 = none (default).
+    investigation_step_delay_ms: int = Field(default=0, ge=0, le=5000)
+    # Knowledge base (RAG). Retrieval uses sparse feature-hashed term vectors scored with BM25 (lexical, not neural).
+    knowledge_max_upload_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=15 * 1024 * 1024)
+    knowledge_max_pages: int = Field(default=300, ge=1, le=2000)
+    knowledge_chunk_chars: int = Field(default=1200, ge=200, le=8000)
+    knowledge_chunk_overlap: int = Field(default=150, ge=0, le=2000)
+    knowledge_embedding_provider: Literal["hashing-bm25"] = "hashing-bm25"
+    knowledge_embedding_dim: int = Field(default=1 << 18, ge=1 << 10, le=1 << 24)
+
     @field_validator("database_url", "test_database_url", "groq_api_key", mode="before")
     @classmethod
     def _blank_is_none(cls, v: object) -> object:

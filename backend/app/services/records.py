@@ -49,6 +49,7 @@ SOURCE = {
 TABLE_LABELS = {
     "customers": "Customers", "transactions": "Transactions", "support_tickets": "Support cases",
     "loans": "Loans", "kyc_documents": "KYC documents", "crm_notes": "CRM notes",
+    "accounts": "Accounts", "fraud_alerts": "Fraud alerts",  # Task 07 datasets (labels added in Task 08)
 }  # fmt: skip
 
 STRATEGY_TEXT = {

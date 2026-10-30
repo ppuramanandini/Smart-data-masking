@@ -125,8 +125,9 @@ def test_unknown_and_unauthorised_tables_look_the_same():
 
 
 def test_other_roles_cannot_use_analyst_tables():
-    for role in ("fraud", "support"):
-        e = rejected("SELECT id FROM loans", Principal(9, role))
+    # Task 08: fraud investigators hold the loans gate (related evidence), so a table neither role may read is used for them.
+    for role, table in (("fraud", "crm_notes"), ("support", "loans")):
+        e = rejected(f"SELECT id FROM {table}", Principal(9, role))
         assert e.code == "table_not_permitted"
 
 

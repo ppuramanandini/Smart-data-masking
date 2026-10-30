@@ -52,6 +52,12 @@ class AuditEventType(enum.StrEnum):
     QUERY_SAVED = "query_saved"  # reason created / updated / deleted; record_id = saved query id
     DATA_EXPORT = "data_export"  # reason format:status; record_id = export id
     VISUALIZATION = "visualization"  # reason chart type; record_id = run id
+    # Task 08: Fraud Investigator workspace
+    CASE_UPDATED = "case_updated"  # fraud case created / assigned / claimed / priority / decision; record_id = case id
+    INVESTIGATION_RUN = "investigation_run"  # reason requested / started / <outcome> / failed:<code> / cancelled; record_id = execution id
+    BATCH_RUN = "batch_run"  # reason started / completed / cancelled / paused / resumed; record_id = batch id
+    KNOWLEDGE_DOCUMENT = "knowledge_document"  # reason uploaded / indexed / failed:<code> / archived / reprocess; record_id = document id
+    KNOWLEDGE_SEARCH = "knowledge_search"  # reason hits:<n>; never the query text
 
 
 class AuditOutcome(enum.StrEnum):
@@ -227,6 +233,11 @@ class NotificationCategory(enum.StrEnum):
     INFERENCE_RISK = "inference_risk"  # small groups were suppressed from an aggregate
     SAVED_QUERY = "saved_query"  # a saved query can no longer run under the current policy
     SOURCE_DOWN = "source_down"  # the data source was unavailable
+    # Task 08 (fraud investigator)
+    FRAUD_CASE = "fraud_case"  # a case was assigned to you, or its priority changed
+    INVESTIGATION = "investigation"  # an execution started, completed, failed, needs human review or evidence
+    BATCH = "batch"  # a batch started, completed or partially failed
+    KNOWLEDGE = "knowledge"  # a knowledge document was indexed or failed processing
 
 
 class NotificationLink(enum.StrEnum):
@@ -236,6 +247,10 @@ class NotificationLink(enum.StrEnum):
     ACCESS_REQUEST = "access_request"
     QUERY_RUN = "query_run"  # Task 06
     SAVED_QUERY = "saved_query"  # Task 06
+    FRAUD_CASE = "fraud_case"  # Task 08
+    EXECUTION = "execution"  # Task 08: an investigation execution
+    BATCH = "batch"  # Task 08: an investigation batch
+    DOCUMENT = "document"  # Task 08: a knowledge document
 
 
 class AccessRequestStatus(enum.StrEnum):
@@ -319,3 +334,83 @@ class InvestigationStatus(enum.StrEnum):
     IN_PROGRESS = "in_progress"
     CONFIRMED_FRAUD = "confirmed_fraud"
     FALSE_POSITIVE = "false_positive"
+
+
+# ---------------------------------------------------------------- Task 08: Fraud Investigator workspace
+
+
+class FraudCaseStatus(enum.StrEnum):
+    """Lifecycle of an investigation ticket (allowed transitions: ``app.fraud.lifecycle.TRANSITIONS``)."""
+
+    OPEN = "open"
+    QUEUED = "queued"  # an execution was requested and waits for the worker
+    RUNNING = "running"
+    AWAITING_EVIDENCE = "awaiting_evidence"
+    HUMAN_REVIEW = "human_review"
+    ESCALATED = "escalated"
+    AGENT_RESOLVED = "agent_resolved"
+    FAILED = "failed"
+    CLOSED = "closed"  # decided by an investigator (confirmed fraud or false positive)
+
+
+class CaseDecision(enum.StrEnum):
+    """An investigator's final decision on a case in human review or escalation."""
+
+    CONFIRMED_FRAUD = "confirmed_fraud"
+    FALSE_POSITIVE = "false_positive"
+
+
+class ExecutionStatus(enum.StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class ExecutionOutcome(enum.StrEnum):
+    AGENT_RESOLVED = "agent_resolved"
+    HUMAN_REVIEW = "human_review"
+    AWAITING_EVIDENCE = "awaiting_evidence"
+    ESCALATED = "escalated"
+    FAILED = "failed"
+
+
+class BatchStatus(enum.StrEnum):
+    RUNNING = "running"
+    PAUSED = "paused"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+
+
+class BatchItemStatus(enum.StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    DONE = "done"
+    SKIPPED = "skipped"
+    CANCELLED = "cancelled"
+
+
+class CheckResult(enum.StrEnum):
+    PASS = "pass"  # no risk indicator found
+    FLAG = "flag"  # a risk indicator was found
+    NOT_APPLICABLE = "not_applicable"  # the system holds no data this check could use (said so, never guessed)
+    EVIDENCE_UNAVAILABLE = "evidence_unavailable"  # the data exists but is not visible to the investigator
+
+
+class KnowledgeCategory(enum.StrEnum):
+    FRAUD_POLICY = "fraud_policy"
+    INVESTIGATION_SOP = "investigation_sop"
+    CARD_TRANSACTION_POLICY = "card_transaction_policy"
+    ESCALATION_GUIDELINE = "escalation_guideline"
+    RISK_PROCEDURE = "risk_procedure"
+    OTHER = "other"
+
+
+class KnowledgeStatus(enum.StrEnum):
+    UPLOADED = "uploaded"
+    VALIDATING = "validating"
+    PROCESSING = "processing"
+    INDEXED = "indexed"
+    FAILED = "failed"
+    ARCHIVED = "archived"

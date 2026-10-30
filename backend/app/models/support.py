@@ -120,6 +120,8 @@ class TemporaryAccessRequest(TimestampMixin, Base):
     fields: Mapped[list[Any]] = mapped_column(JSON, nullable=False, comment="catalog field names of the resource")
     reason: Mapped[str] = mapped_column(String(500), nullable=False, comment="sanitised: detected identifiers replaced")
     ticket_id: Mapped[int | None] = mapped_column(ForeignKey("support_tickets.id", ondelete="SET NULL"), index=True)
+    # Task 08: the fraud investigation case the evidence is needed for (validated: the investigator's own case, same customer).
+    fraud_case_id: Mapped[int | None] = mapped_column(ForeignKey("fraud_cases.id", ondelete="SET NULL"), index=True)
     requested_minutes: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     status: Mapped[AccessRequestStatus] = mapped_column(str_enum(AccessRequestStatus, "status"), nullable=False)
     requested_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, comment="UTC")

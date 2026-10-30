@@ -668,6 +668,28 @@ Full walkthrough, policy matrix and judge script: [`../docs/DEMO.md`](../docs/DE
   - `ai-check` makes one synthetic call and never prints the key.
 - **Second administrator:** `python -m app.cli create-admin --email … --name …` (hidden password prompt).
 
+## Fraud Investigator workspace (Task 08)
+
+Docs: [`../docs/FRAUD_INVESTIGATOR.md`](../docs/FRAUD_INVESTIGATOR.md) (role, sections, lifecycle, eligibility, configuration),
+[`../docs/INVESTIGATION_AGENT_ARCHITECTURE.md`](../docs/INVESTIGATION_AGENT_ARCHITECTURE.md) (worker, workflow, checks, events,
+safeguards), [`../docs/KNOWLEDGE_BASE_RAG.md`](../docs/KNOWLEDGE_BASE_RAG.md) (ingestion and retrieval), [`../docs/FRAUD_DEMO.md`](../docs/FRAUD_DEMO.md).
+
+- Migration **0009** (additive): `fraud_cases` (one per fraud alert), timeline, executions, persisted events, checks, batches and
+  items, resolutions; `knowledge_documents` / `knowledge_files` / `knowledge_chunks`; `temporary_access_requests.fraud_case_id`;
+  new audit event types and notification categories. Guarded downgrade.
+- APIs: `/api/v1/fraud/*` (workspace, including SSE `GET /executions/{id}/events` and `/batches/{id}/events`), `/api/v1/knowledge`
+  (raw-body upload, list, detail, reprocess, archive, search), `/api/v1/admin/fraud-cases` (create from alerts, assign, priority).
+- Permissions: `fraud:work`, `fraud:execute`, `fraud:batch_execute`, `fraud:resolve` (fraud role), `fraud_cases:manage` (admin),
+  `knowledge:view` / `knowledge:manage` (fraud and admin). The fraud role also gained the `loans` and `support_tickets` gates.
+- Worker: in-process by default (`INVESTIGATION_WORKER=auto`, started on first use of the fraud / knowledge API; not under
+  `APP_ENV=test`), or separate processes: `INVESTIGATION_WORKER=external` + `python -m app.fraud`.
+- Demo: `python -m app.demo fraud-cases --actor-email … [--yes]` and `python -m app.demo knowledge --actor-email … [--yes]`;
+  `python -m app.demo policies` now also creates 63 fraud-investigator rules (create-only, never overwrites).
+- New dependency: `pypdf==6.20.1` (pure Python; PDF text extraction).
+- Fixes found on the way: the dataset import reported every `fraud_alerts.transaction_id` as an unknown reference (references are
+  now checked against the referenced table); temporary access to `accounts` / `fraud_alerts` failed with a server error (the
+  request service lacked those tables).
+
 ## Layout
 
 ```

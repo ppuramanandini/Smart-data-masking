@@ -23,7 +23,8 @@ const rule = (id: number, patch: Partial<PolicyRule> = {}): PolicyRule => ({
 describe('Admin navigation and role boundaries', () => {
   const PAGES: [string, string][] = [
     ['Datasets', '/datasets'], ['PII Discovery', '/pii'], ['Policy Studio', '/policies'], ['Users & Roles', '/users'],
-    ['Access Requests', '/access'], ['Audit History', '/audit'], ['Agent Activity Center', '/agents'], ['Data Viewer', '/data'], ['Overview', '/overview'],
+    ['Access Requests', '/access'], ['Audit History', '/audit'], ['Agent Activity Center', '/agents'], ['Data Viewer', '/data'],
+    ['Fraud Oversight', '/fraud-cases'], ['Knowledge Base', '/knowledge'], ['Overview', '/overview'], // Task 08
   ]
 
   it('every sidebar item opens its page', async () => {

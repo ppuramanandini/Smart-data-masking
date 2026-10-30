@@ -61,8 +61,9 @@ export interface NotificationItem {
   id: number
   category: 'assignment' | 'case_update' | 'access_request' | 'access_decision' | 'access_expired' | 'blind_check' | 'denied'
     | 'query_result' | 'export' | 'inference_risk' | 'saved_query' | 'source_down' // Task 06 (analyst)
+    | 'fraud_case' | 'investigation' | 'batch' | 'knowledge' // Task 08 (fraud investigator)
   message: string
-  link_type: 'none' | 'task' | 'customer' | 'access_request' | 'query_run' | 'saved_query'
+  link_type: 'none' | 'task' | 'customer' | 'access_request' | 'query_run' | 'saved_query' | 'fraud_case' | 'execution' | 'batch' | 'document'
   link_id: number | null
   created_at: string
   read_at: string | null

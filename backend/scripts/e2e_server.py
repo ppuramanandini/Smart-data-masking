@@ -10,7 +10,7 @@ refuses foreign tables). ``nishjay_dev`` is never touched. ``serve`` runs the pr
 pointed at the test database for that process only. No URL or password is printed.
 
 Accounts (all with E2E_PASSWORD; synthetic, test database only): e2e.admin@, e2e.admin2@ (second approver),
-e2e.support@, e2e.analyst@, e2e.support2@ (deactivated) at nishjay.test. Their ids are printed as JSON for the e2e test.
+e2e.support@, e2e.analyst@, e2e.fraud@, e2e.support2@ (deactivated) at nishjay.test. Their ids are printed as JSON for the e2e test.
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ ACCOUNTS = [
     ("e2e.admin2@nishjay.test", "E2E Second Approver", RoleCode.ADMIN, True),  # Task 05: dual approval needs two admins
     ("e2e.support@nishjay.test", "E2E Support", RoleCode.SUPPORT, True),
     ("e2e.analyst@nishjay.test", "E2E Analyst", RoleCode.ANALYST, True),
+    ("e2e.fraud@nishjay.test", "E2E Fraud Investigator", RoleCode.FRAUD, True),  # Task 08
     ("e2e.support2@nishjay.test", "E2E Former Support", RoleCode.SUPPORT, False),
 ]
 
@@ -84,7 +85,8 @@ def serve() -> int:
             raise SystemExit(f"Port {port} is already in use: refusing to start (the e2e test could reach the wrong server).")
     # DATABASE_URL -> the test database for this process only. TEST_DATABASE_URL is blanked so the settings
     # cross-check (the two must differ) passes; APP_ENV=test lets the e2e test verify which server it reached.
-    env = dict(os.environ, DATABASE_URL=_test_url(), TEST_DATABASE_URL="", APP_ENV="test")
+    # Task 08: the in-process investigation worker runs here too (tests under pytest drive it explicitly instead).
+    env = dict(os.environ, DATABASE_URL=_test_url(), TEST_DATABASE_URL="", APP_ENV="test", INVESTIGATION_WORKER="embedded", INVESTIGATION_POLL_SECONDS="0.5")
     cmd = [sys.executable, "-m", "uvicorn", "app.main:create_app", "--factory", "--host", "127.0.0.1", "--port", str(port), "--reload"]
     print("starting:", " ".join(cmd[1:]), "(DATABASE_URL -> the *_test database, APP_ENV=test)", flush=True)
     return subprocess.call(cmd, cwd=BACKEND, env=env)

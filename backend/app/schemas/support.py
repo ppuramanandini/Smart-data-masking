@@ -325,6 +325,7 @@ class AccessRequestOut(BaseModel):
     expires_at: datetime | None
     revoked_at: datetime | None
     revoked_by_user_id: int | None
+    fraud_case_id: int | None = None  # Task 08
     approvals: int
     active: bool
     seconds_remaining: int

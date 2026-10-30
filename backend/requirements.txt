@@ -69,6 +69,8 @@ pygments==2.21.0
     # via pytest
 pymysql==1.2.3
     # via -r requirements.in
+pypdf==6.20.1
+    # via -r requirements.in
 pytest==9.1.1
     # via -r requirements.in
 python-dotenv==1.2.4

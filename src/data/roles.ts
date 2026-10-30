@@ -15,6 +15,8 @@ export type Permission =
   | 'support:work' // Task 05: Customer Support workspace
   | 'support_tasks:manage' | 'access_requests:approve' // Task 05: Admin assignments and dual-approval decisions
   | 'analyst:work' | 'analyst:query' | 'analyst:export' | 'analyst:save_queries' // Task 06: Data Analyst workspace
+  | 'fraud:work' | 'fraud:execute' | 'fraud:batch_execute' | 'fraud:resolve' // Task 08: Fraud Investigator workspace
+  | 'fraud_cases:manage' | 'knowledge:view' | 'knowledge:manage' // Task 08: fraud oversight (admin) and the Knowledge Base
 
 export interface NavItem {
   to: string
@@ -51,6 +53,8 @@ export const ADMIN: RoleDef = {
     { to: '/approvals', label: 'Access Approvals', permission: 'access_requests:approve' },
     { to: '/assignments', label: 'Support Assignments', permission: 'support_tasks:manage' },
     { to: '/data', label: 'Data Viewer', permission: 'overview:view' }, // Task 07: records through the admin policy
+    { to: '/fraud-cases', label: 'Fraud Oversight', permission: 'fraud_cases:manage' }, // Task 08
+    { to: '/knowledge', label: 'Knowledge Base', permission: 'knowledge:manage' }, // Task 08
     { to: '/audit', label: 'Audit History', permission: 'audit:read' },
     { to: '/agents', label: 'Agent Activity Center', permission: 'agents:view' },
   ],
@@ -73,6 +77,18 @@ export const ANALYST_NAV: NavItem[] = [
   { to: '/analyst/masking', label: 'Masking & Access', permission: 'analyst:work' },
   { to: '/analyst/assistant', label: 'AI Assistant', permission: 'analyst:work' },
   { to: '/analyst/activity', label: 'Notifications & Activity', permission: 'analyst:work' },
+]
+
+/** Task 08: the Fraud Investigator workspace — exactly these seven sections, in this order (no separate workflow page:
+ *  individual and batch execution, live progress and resolution all live in Investigation Tickets). */
+export const FRAUD_NAV: NavItem[] = [
+  { to: '/fraud/overview', label: 'Overview', permission: 'fraud:work' },
+  { to: '/fraud/records', label: 'Customer Records', permission: 'fraud:work' },
+  { to: '/fraud/tickets', label: 'Investigation Tickets', permission: 'fraud:work' },
+  { to: '/fraud/knowledge', label: 'Knowledge Base', permission: 'knowledge:view' },
+  { to: '/fraud/masking', label: 'Masking & Access', permission: 'fraud:work' },
+  { to: '/fraud/assistant', label: 'AI Assistant', permission: 'fraud:work' },
+  { to: '/fraud/activity', label: 'Notifications & Activity', permission: 'fraud:work' },
 ]
 
 /** Task 05: the Customer Support workspace — exactly these six sections, in this order. */
@@ -109,9 +125,9 @@ export const ROLES: RoleDef[] = [
     label: 'Fraud Investigator',
     blurb: 'Cases, suspicious transactions, timelines, linked customers.',
     email: 'fraud@nishjay.demo',
-    home: '/workspace',
-    nav: ws,
-    modules: ['Assigned investigations', 'Transaction charts', 'Case timeline & evidence', 'AI-assisted case summary'],
+    home: '/fraud/overview',
+    nav: FRAUD_NAV,
+    modules: ['Investigation tickets', 'Individual and batch agent execution', 'Knowledge Base (RAG)', 'Dual-approval evidence access', 'Privacy-preserving AI assistant'],
   },
   {
     id: 'loan',

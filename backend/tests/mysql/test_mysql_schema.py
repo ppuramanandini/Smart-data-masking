@@ -15,7 +15,8 @@ EXPECTED = {"roles", "users", "customers", "transactions", "support_tickets", "l
             "datasets", "dataset_pii_findings", "dataset_staging_rows",  # Task 04, 0005
             "support_tasks", "support_task_notes", "notifications", "temporary_access_requests",  # Task 05, 0006
             "analyst_saved_queries", "analyst_query_runs", "analyst_exports",  # Task 06, 0007
-            "accounts", "fraud_alerts"}  # fmt: skip  (Task 07, 0008)
+            "accounts", "fraud_alerts",  # Task 07, 0008
+            "fraud_cases", "fraud_case_events", "investigation_batches", "investigation_executions", "investigation_events", "investigation_checks", "investigation_batch_items", "fraud_case_resolutions", "knowledge_documents", "knowledge_files", "knowledge_chunks"}  # fmt: skip  (Task 08, 0009)
 
 CUSTOMER = {
     "customer_ref": "CUS-T1", "full_name": "Test Person", "phone": "+91 90000 00000", "email": "t@example.test",
@@ -47,7 +48,7 @@ def test_migration_creates_all_tables_innodb_utf8mb4(mysql_engine):
         ).scalar_one()
     assert all(r.ENGINE == "InnoDB" and r.TABLE_COLLATION == "utf8mb4_0900_ai_ci" for r in rows)
     assert version == HEAD_REVISION
-    assert checks == 62 and fks == 38  # 0001: 18 / 10; 0002 adds 3 / 3; 0003 adds 7 / 0; 0004 replaces 1 / 0; 0005 adds 5 / 4; 0006 adds 15 / 13; 0007 adds 6 / 5; 0008 adds 8 / 3
+    assert checks == 78 and fks == 60  # 0001: 18 / 10; 0002 adds 3 / 3; 0003 adds 7 / 0; 0004 replaces 1 / 0; 0005 adds 5 / 4; 0006 adds 15 / 13; 0007 adds 6 / 5; 0008 adds 8 / 3; 0009 adds 16 / 22
 
 
 def test_models_match_migrated_schema(mysql_url, mysql_engine):

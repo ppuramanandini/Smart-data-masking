@@ -34,13 +34,14 @@ _TABLES_0005 = _TABLES_0003 | {"datasets", "dataset_pii_findings", "dataset_stag
 _TABLES_0006 = _TABLES_0005 | {"support_tasks", "support_task_notes", "notifications", "temporary_access_requests"}  # Task 05
 _TABLES_0007 = _TABLES_0006 | {"analyst_saved_queries", "analyst_query_runs", "analyst_exports"}  # Task 06
 _TABLES_0008 = _TABLES_0007 | {"accounts", "fraud_alerts"}  # Task 07
+_TABLES_0009 = _TABLES_0008 | {"fraud_cases", "fraud_case_events", "investigation_batches", "investigation_executions", "investigation_events", "investigation_checks", "investigation_batch_items", "fraud_case_resolutions", "knowledge_documents", "knowledge_files", "knowledge_chunks"}  # Task 08
 # Tables that exist when ``alembic_version`` records each revision (None = base, no tables).
 REVISION_TABLES: dict[str | None, frozenset[str]] = {
     None: frozenset(), "0001": _TABLES_0001, "0002": _TABLES_0002, "0003": _TABLES_0003, "0004": _TABLES_0003,
-    "0005": _TABLES_0005, "0006": _TABLES_0006, "0007": _TABLES_0007, "0008": _TABLES_0008,
+    "0005": _TABLES_0005, "0006": _TABLES_0006, "0007": _TABLES_0007, "0008": _TABLES_0008, "0009": _TABLES_0009,
 }  # fmt: skip
-HEAD_REVISION = "0008"
-KNOWN_TABLES = {"alembic_version"} | _TABLES_0008
+HEAD_REVISION = "0009"
+KNOWN_TABLES = {"alembic_version"} | _TABLES_0009
 
 _mysql_skipped: list[str] = []
 

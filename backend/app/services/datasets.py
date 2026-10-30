@@ -407,8 +407,10 @@ def _database_problems(conn: Connection, spec: ci.ImportSpec, rows: Sequence[tup
         values = {n: row[col.name] for n, row in rows if row.get(col.name) is not None}
         if not values:
             continue
-        if col.references == "customers":
-            target = Customer.__table__.c.id
+        if col.references is not None and col.references != "users":
+            # Task 08: any referenced business table (customers, and since Task 07 also transactions for fraud alerts;
+            # before this fix every transaction reference was reported as unknown).
+            target = Customer.__table__.metadata.tables[col.references].c.id
             found: set[Any] = set()
             for chunk in _chunks(sorted({int(v) for v in values.values()}), IN_CHUNK):
                 found |= set(conn.execute(select(target).where(target.in_(chunk))).scalars())
@@ -426,8 +428,6 @@ def _database_problems(conn: Connection, spec: ci.ImportSpec, rows: Sequence[tup
                     problems.append(ci.Problem(n, col.name, "ineligible_staff_role"))
                 elif not found_user[0]:
                     problems.append(ci.Problem(n, col.name, "inactive_staff_user"))
-        elif col.references is not None:  # unreachable while specs only reference customers and users
-            problems += [ci.Problem(n, col.name, "unknown_reference") for n in values]
         if col.unique:
             column = spec.table.c[col.name]
             wanted_s = sorted(set(values.values()))

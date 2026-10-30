@@ -554,3 +554,15 @@ select.input { appearance: auto; }
 .chart-panel { margin-bottom: 0; }
 .chart-figure { margin: 0; }
 @media (max-width: 1000px) { .analyst-grid { grid-template-columns: 1fr; } .schema { position: static; } }
+
+/* ───────────── Task 08: Fraud Investigator workspace (Admin tokens only) ───────────── */
+.exec-panel { border-color: var(--forest-3); box-shadow: 0 18px 36px -26px rgba(24, 61, 50, 0.45); }
+.exec-panel .timeline { margin-top: 10px; }
+.event-log { margin: 6px 0 0; padding-left: 18px; max-height: 220px; overflow-y: auto; }
+.event-log li { padding: 2px 0; }
+.resolution { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+.resolution h4 { margin: 0 0 6px; }
+.conditions { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.conditions li { display: inline-flex; align-items: center; gap: 4px; }
+.batch-metrics { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+.batch-metrics .small-value { font-size: 18px; }

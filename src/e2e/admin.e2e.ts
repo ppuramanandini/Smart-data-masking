@@ -96,7 +96,7 @@ run('Admin dashboard against the real backend and MySQL test database', () => {
   it('2. overview metrics come from the database and health is ok', async () => {
     const o = await adminApi.overview()
     expect(o.health.status).toBe('ok')
-    expect(o.health.checks.schema).toMatchObject({ status: 'ok', revision: '0008' })
+    expect(o.health.checks.schema).toMatchObject({ status: 'ok', revision: '0009' })
     expect(o.users.total).toBeGreaterThanOrEqual(4)
     expect(o.users.active).toBe(o.users.total - 1) // the deactivated e2e account
     expect(o.unavailable.map((u) => u.metric)).toContain('security_incidents')

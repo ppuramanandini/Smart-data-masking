@@ -32,6 +32,8 @@ from app.auth.audit import AuditWriter
 from app.auth.permissions import Permission, permissions_for
 from app.core.clock import Clock
 from app.models.banking import CrmNote, Customer, Loan, SupportTicket, Transaction
+from app.models.bfsi import Account, FraudAlert
+from app.models.fraud import FraudCase
 from app.models.enums import (
     AccessRequestStatus,
     ApprovalDecision,
@@ -62,13 +64,16 @@ _CUSTOMER_OF: dict[str, Any] = {
     "support_tickets": SupportTicket.__table__.c.customer_id,
     "crm_notes": CrmNote.__table__.c.customer_id,
     "loans": Loan.__table__.c.customer_id,  # Task 06 (analyst)
+    "accounts": Account.__table__.c.customer_id,  # Task 08 (these two were allowed by Task 07 but missing here)
+    "fraud_alerts": FraudAlert.__table__.c.customer_id,
 }
 _TABLE_OF = {"customers": Customer.__table__, "transactions": Transaction.__table__,
-             "support_tickets": SupportTicket.__table__, "crm_notes": CrmNote.__table__, "loans": Loan.__table__}  # fmt: skip
+             "support_tickets": SupportTicket.__table__, "crm_notes": CrmNote.__table__, "loans": Loan.__table__,
+             "accounts": Account.__table__, "fraud_alerts": FraudAlert.__table__}  # fmt: skip
 OUT_COLUMNS = (
     R.id, R.requester_user_id, R.resource, R.record_id, R.fields, R.reason, R.ticket_id, R.requested_minutes, R.status,
     R.requested_at, R.approver1_user_id, R.approver1_decision, R.approver1_at, R.approver2_user_id, R.approver2_decision,
-    R.approver2_at, R.decision_reason, R.granted_at, R.expires_at, R.revoked_at, R.revoked_by_user_id,
+    R.approver2_at, R.decision_reason, R.granted_at, R.expires_at, R.revoked_at, R.revoked_by_user_id, R.fraud_case_id,
 )  # fmt: skip
 
 
@@ -103,7 +108,7 @@ class AccessRequestService:
 
     def create(
         self, principal: Principal, *, resource: str, record_id: int, fields: Sequence[str], reason: str, minutes: int,
-        ticket_id: int | None, request: Request | None,
+        ticket_id: int | None, request: Request | None, fraud_case_id: int | None = None,
     ) -> dict[str, Any]:  # fmt: skip
         errors = []
         if resource not in ACCESS_RESOURCES or RESOURCES[resource].read_permission not in permissions_for(principal.role):
@@ -134,6 +139,15 @@ class AccessRequestService:
                 t = conn.execute(select(SupportTicket.__table__.c.customer_id).where(SupportTicket.__table__.c.id == ticket_id)).first()
                 if t is None or t.customer_id != customer_id:
                     raise InvalidInput("invalid_ticket", detail="The related case must exist and belong to the same customer.")
+            if fraud_case_id is not None:
+                # Task 08: the investigator's OWN fraud case, for the same customer as the record.
+                fc = conn.execute(
+                    select(FraudCase.__table__.c.assigned_to_user_id, FraudAlert.__table__.c.customer_id)
+                    .join(FraudAlert.__table__, FraudAlert.__table__.c.id == FraudCase.__table__.c.fraud_alert_id)
+                    .where(FraudCase.__table__.c.id == fraud_case_id)
+                ).first()
+                if fc is None or fc.assigned_to_user_id != principal.user_id or fc.customer_id != customer_id:
+                    raise InvalidInput("invalid_fraud_case", detail="The investigation case must be assigned to you and concern the same customer.")
             self._sweep(conn, now, requester_id=principal.user_id)
             open_ = conn.execute(
                 select(R.id, R.fields).where(
@@ -148,7 +162,7 @@ class AccessRequestService:
             req_id = conn.execute(
                 insert(TemporaryAccessRequest.__table__).values(
                     requester_user_id=principal.user_id, resource=resource, record_id=record_id, fields=wanted,
-                    reason=clean_reason, ticket_id=ticket_id, requested_minutes=minutes,
+                    reason=clean_reason, ticket_id=ticket_id, fraud_case_id=fraud_case_id, requested_minutes=minutes,
                     status=AccessRequestStatus.PENDING.value, requested_at=now, created_at=now, updated_at=now,
                 )  # fmt: skip
             ).inserted_primary_key[0]

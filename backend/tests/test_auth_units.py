@@ -83,7 +83,11 @@ ADMIN_ONLY = {
     Permission.OVERVIEW_VIEW, Permission.AGENTS_VIEW, Permission.AUDIT_READ, Permission.SESSIONS_REVOKE,
     Permission.DATASETS_MANAGE, Permission.POLICIES_MANAGE, Permission.USERS_MANAGE,  # Task 04
     Permission.SUPPORT_TASKS_MANAGE, Permission.ACCESS_APPROVE,  # Task 05: assignments, temporary-access approvals
+    Permission.FRAUD_CASES_MANAGE,  # Task 08: fraud case creation, assignment and priority
 }  # fmt: skip
+# Task 08: the Knowledge Base is shared by the administrator and the fraud investigator (not admin-only).
+KNOWLEDGE = {Permission.KNOWLEDGE_VIEW, Permission.KNOWLEDGE_MANAGE}
+FRAUD_WORKSPACE = {Permission.FRAUD_WORK, Permission.FRAUD_EXECUTE, Permission.FRAUD_BATCH_EXECUTE, Permission.FRAUD_RESOLVE}
 
 
 # Task 03 dataset read gates per role (fields still need explicit privacy policy rules).
@@ -97,7 +101,8 @@ DATA_READ = {
     RoleCode.ANALYST: {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.LOANS_READ,
                        Permission.ACCOUNTS_READ, Permission.FRAUD_ALERTS_READ},
     RoleCode.FRAUD: {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.KYC_DOCUMENTS_READ,
-                     Permission.ACCOUNTS_READ, Permission.FRAUD_ALERTS_READ},
+                     Permission.ACCOUNTS_READ, Permission.FRAUD_ALERTS_READ,
+                     Permission.LOANS_READ, Permission.SUPPORT_TICKETS_READ},  # Task 08: related evidence
     RoleCode.LOAN: {Permission.CUSTOMERS_READ, Permission.LOANS_READ, Permission.KYC_DOCUMENTS_READ, Permission.ACCOUNTS_READ},
 }  # fmt: skip
 
@@ -107,8 +112,8 @@ def test_role_permission_matrix(role):
     perms = permissions_for(role.value)
     assert Permission.SESSION_READ in perms
     if role is RoleCode.ADMIN:
-        assert perms == ADMIN_ONLY | {Permission.SESSION_READ} | DATA_READ[role]
-        assert Permission.WORKSPACE_VIEW not in perms
+        assert perms == ADMIN_ONLY | {Permission.SESSION_READ} | DATA_READ[role] | KNOWLEDGE
+        assert Permission.WORKSPACE_VIEW not in perms and not (FRAUD_WORKSPACE & perms)  # oversight, never execution
     elif role is RoleCode.ANALYST:
         # Task 06: the analyst has its own workspace API instead of the bundled-mock workspace page.
         assert perms == {Permission.SESSION_READ, Permission.ANALYST_WORK, Permission.ANALYST_QUERY, Permission.ANALYST_EXPORT,
@@ -118,6 +123,10 @@ def test_role_permission_matrix(role):
         # Task 05: the support agent has its own workspace API instead of the bundled-mock workspace page.
         assert perms == {Permission.SESSION_READ, Permission.SUPPORT_WORK} | DATA_READ[role]
         assert not (ADMIN_ONLY & perms) and Permission.WORKSPACE_VIEW not in perms
+    elif role is RoleCode.FRAUD:
+        # Task 08: the fraud investigator has its own workspace API instead of the bundled-mock workspace page.
+        assert perms == {Permission.SESSION_READ} | FRAUD_WORKSPACE | KNOWLEDGE | DATA_READ[role]
+        assert not (ADMIN_ONLY & perms) and Permission.WORKSPACE_VIEW not in perms and Permission.SUPPORT_WORK not in perms
     else:
         assert perms == {Permission.SESSION_READ, Permission.WORKSPACE_VIEW} | DATA_READ[role]
         assert not (ADMIN_ONLY & perms) and Permission.SUPPORT_WORK not in perms
@@ -301,7 +310,7 @@ def test_inventory_detects_a_planted_unprotected_route():
 def test_admin_routes_require_admin_only_permissions():
     app = create_app(test_settings())
     admin_routes = [r for r in all_api_routes(app) if r.path.startswith("/api/v1/admin/")]
-    assert len(admin_routes) == 30  # Task 01C: 2; Task 04: 23 (+pii-findings); Task 05: support-tasks x2, access-approvals x3
+    assert len(admin_routes) == 34  # Task 01C: 2; Task 04: 23 (+pii-findings); Task 05: support-tasks x2, access-approvals x3; Task 08: fraud-cases x4
     for route in admin_routes:
         if True:
             perms = {getattr(c, "required_permission", None) for c in _dependency_calls(route.dependant)} - {None}

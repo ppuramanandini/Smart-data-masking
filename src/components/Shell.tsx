@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom'
-import { Activity, Bell, Bot, ClipboardList, Database, EyeOff, FileSearch, History, KeyRound, LayoutDashboard, LogOut, Search, Layers, ScanSearch, ShieldCheck, Sparkles, UserRoundSearch, Users, type LucideIcon } from 'lucide-react'
+import { Activity, Bell, BookOpen, Bot, ClipboardList, Database, EyeOff, FileSearch, History, KeyRound, LayoutDashboard, LogOut, Search, Layers, ScanSearch, ShieldAlert, ShieldCheck, Sparkles, UserRoundSearch, Users, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'framer-motion'
 import { useAuth } from '../services/auth'
 import { CUSTOMERS } from '../data/mock'
@@ -10,6 +10,7 @@ import { fmtDate } from './admin'
 import AssistantPanel from './AssistantPanel'
 import { SupportAssistantFab } from './SupportAssistant'
 import { analystAssistant } from '../pages/analyst/assistantClient'
+import { fraudAssistant } from '../pages/fraud/assistantClient'
 import { NotificationList } from './support'
 import { notificationsApi, type NotificationItem } from '../services/support'
 import ShieldMark from './ShieldMark'
@@ -38,6 +39,15 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   '/analyst/masking': EyeOff,
   '/analyst/assistant': Sparkles,
   '/analyst/activity': Activity,
+  '/fraud/overview': LayoutDashboard, // Task 08
+  '/fraud/records': UserRoundSearch,
+  '/fraud/tickets': ShieldAlert,
+  '/fraud/knowledge': BookOpen,
+  '/fraud/masking': EyeOff,
+  '/fraud/assistant': Sparkles,
+  '/fraud/activity': Activity,
+  '/fraud-cases': ShieldAlert,
+  '/knowledge': BookOpen,
 }
 
 export default function Shell() {
@@ -50,7 +60,8 @@ export default function Shell() {
   const isAdmin = role?.id === 'admin'
   // Task 05: the support workspace uses persisted notifications from the server (no bundled texts).
   // Task 06: support and analyst share the workspace frame (Admin green tokens, server-driven bell, profile menu).
-  const isSupport = role?.id === 'support' || role?.id === 'analyst'
+  // Task 08: the fraud investigator uses the same workspace frame.
+  const isSupport = role?.id === 'support' || role?.id === 'analyst' || role?.id === 'fraud'
   const [inbox, setInbox] = useState<{ items: NotificationItem[]; unread: number } | null>(null)
   const [inboxError, setInboxError] = useState(false)
   const [inboxTick, setInboxTick] = useState(0)
@@ -248,7 +259,7 @@ export default function Shell() {
                         : !inbox ? <div className="empty-row">Loading…</div>
                           : <>
                             <NotificationList items={inbox.items} compact onChanged={() => setInboxTick((t) => t + 1)} />
-                            <button onClick={() => go(role.id === 'analyst' ? '/analyst/activity' : '/support/activity')}><span>View all notifications</span><small>{inbox.unread} unread</small></button>
+                            <button onClick={() => go(role.id === 'analyst' ? '/analyst/activity' : role.id === 'fraud' ? '/fraud/activity' : '/support/activity')}><span>View all notifications</span><small>{inbox.unread} unread</small></button>
                           </>
                     ) : isAdmin ? (
                       alertsError ? <div className="empty-row">Could not load events.</div>
@@ -288,7 +299,7 @@ export default function Shell() {
             <Outlet />
           </main>
         </div>
-        {role.id === 'analyst' ? <SupportAssistantFab client={analystAssistant()} /> : isSupport ? <SupportAssistantFab /> : <AssistantPanel />}
+        {role.id === 'analyst' ? <SupportAssistantFab client={analystAssistant()} /> : role.id === 'fraud' ? <SupportAssistantFab client={fraudAssistant()} /> : isSupport ? <SupportAssistantFab /> : <AssistantPanel />}
       </div>
     </MotionConfig>
   )
