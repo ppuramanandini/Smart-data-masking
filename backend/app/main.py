@@ -15,7 +15,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
-from app.api.routes import admin, admin_datasets, admin_monitoring, admin_policies, auth, data, health
+from app.api.routes import (
+    admin, admin_datasets, admin_monitoring, admin_policies, admin_support, auth, data, health, notifications, support,
+)
 from app.auth.audit import AuditWriter
 from app.auth.service import AuthService
 from app.core.clock import Clock
@@ -27,7 +29,13 @@ from app.privacy import PrivacyEngine, SqlPolicyRepository
 from app.services.datasets import DatasetService
 from app.services.monitoring import MonitoringService
 from app.services.policy_admin import PolicyAdminService
+from app.services.access_requests import AccessRequestService
+from app.services.ai_gateway import AiGateway, GroqClient
+from app.services.blind_check import BlindCheckService
+from app.services.notifications import NotificationService
 from app.services.protected_data import ProtectedDataService
+from app.services.records import RecordsService
+from app.services.support import SupportService
 from app.services.user_admin import UserAdminService
 
 ADMIN_PREFIX = "/api/v1/admin"
@@ -54,7 +62,8 @@ def create_app(settings: Settings | None = None, *, clock: Clock | None = None) 
         summary=(
             "Authentication & authorization foundation (Task 01C), deterministic privacy engine (Task 02), "
             "privacy-protected, read-only business-data endpoints (Task 03) and the Admin backend: dataset "
-            "registry and CSV import, PII scan summaries, policy and user administration, monitoring (Task 04)."
+            "registry and CSV import, PII scan summaries, policy and user administration, monitoring (Task 04), and the "
+            "Customer Support workspace with dual-approval temporary access and a privacy-preserving AI gateway (Task 05)."
         ),
         docs_url=None if is_prod else "/docs",
         redoc_url=None,
@@ -73,12 +82,28 @@ def create_app(settings: Settings | None = None, *, clock: Clock | None = None) 
     app.state.datasets = DatasetService(lambda: database.engine, audit, clock, settings)
     app.state.policy_admin = PolicyAdminService(lambda: database.engine, audit, clock)
     app.state.user_admin = UserAdminService(lambda: database.engine, audit, clock, app.state.auth.passwords)
+    # Task 05: Customer Support workspace. Same engine, policy store and audit writer as everything else.
+    app.state.notifications = NotificationService(lambda: database.engine, clock)
+    app.state.support = SupportService(
+        lambda: database.engine, audit, clock, app.state.protected_data, app.state.privacy, app.state.notifications
+    )
+    app.state.access_requests = AccessRequestService(lambda: database.engine, audit, clock, app.state.notifications)
+    app.state.records = RecordsService(
+        lambda: database.engine, audit, app.state.privacy, SqlPolicyRepository(lambda: database.engine),
+        app.state.protected_data, app.state.access_requests,
+    )  # fmt: skip
+    app.state.blind_checks = BlindCheckService(lambda: database.engine, audit, clock, app.state.notifications)
+    app.state.ai_gateway = AiGateway(
+        lambda: database.engine, audit, clock, app.state.protected_data,
+        GroqClient(settings) if settings.groq_api_key is not None else None,
+    )  # fmt: skip
     app.state.monitoring = MonitoringService(
         lambda: database.engine, database, clock, app.state.policy_admin, app.state.user_admin
     )
 
     # Admin request bodies can hold passwords: their 422 responses never echo submitted values either.
-    install_error_handlers(app, safe_validation_paths=(*data.DATA_PATHS, ADMIN_PREFIX))
+    # Support requests carry notes and AI prompts: their 422 responses never echo submitted values either.
+    install_error_handlers(app, safe_validation_paths=(*data.DATA_PATHS, ADMIN_PREFIX, support.PREFIX, "/api/v1/notifications"))
     install_middleware(app)
     # Narrow CORS: only the explicitly configured origins (default: the local Vite dev server).
     # In local development the SPA normally calls the API through the Vite proxy (same origin), so CORS
@@ -100,4 +125,7 @@ def create_app(settings: Settings | None = None, *, clock: Clock | None = None) 
     app.include_router(admin_policies.router)
     app.include_router(admin_monitoring.router)
     app.include_router(data.router)
+    app.include_router(support.router)
+    app.include_router(notifications.router)
+    app.include_router(admin_support.router)
     return app

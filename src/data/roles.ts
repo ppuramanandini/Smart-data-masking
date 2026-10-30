@@ -12,6 +12,8 @@ export type RoleId = 'admin' | 'support' | 'analyst' | 'fraud' | 'loan'
 export type Permission =
   | 'session:read' | 'overview:view' | 'agents:view' | 'workspace:view' | 'audit:read' | 'sessions:revoke'
   | 'datasets:manage' | 'policies:manage' | 'users:manage' // Task 04: Admin data management
+  | 'support:work' // Task 05: Customer Support workspace
+  | 'support_tasks:manage' | 'access_requests:approve' // Task 05: Admin assignments and dual-approval decisions
 
 export interface NavItem {
   to: string
@@ -45,6 +47,8 @@ export const ADMIN: RoleDef = {
     { to: '/policies', label: 'Policy Studio', permission: 'policies:manage' },
     { to: '/users', label: 'Users & Roles', permission: 'users:manage' },
     { to: '/access', label: 'Access Requests', permission: 'audit:read' },
+    { to: '/approvals', label: 'Access Approvals', permission: 'access_requests:approve' },
+    { to: '/assignments', label: 'Support Assignments', permission: 'support_tasks:manage' },
     { to: '/audit', label: 'Audit History', permission: 'audit:read' },
     { to: '/agents', label: 'Agent Activity Center', permission: 'agents:view' },
   ],
@@ -60,15 +64,25 @@ export const ADMIN: RoleDef = {
 
 const ws: NavItem[] = [{ to: '/workspace', label: 'Workspace', permission: 'workspace:view' }]
 
+/** Task 05: the Customer Support workspace — exactly these six sections, in this order. */
+export const SUPPORT_NAV: NavItem[] = [
+  { to: '/support/overview', label: 'Overview', permission: 'support:work' },
+  { to: '/support/customers', label: 'Assigned Customers', permission: 'support:work' },
+  { to: '/support/records', label: 'Customer Records', permission: 'support:work' },
+  { to: '/support/masking', label: 'Masking & Access', permission: 'support:work' },
+  { to: '/support/assistant', label: 'AI Assistant', permission: 'support:work' },
+  { to: '/support/activity', label: 'Notifications & Activity', permission: 'support:work' },
+]
+
 export const ROLES: RoleDef[] = [
   {
     id: 'support',
     label: 'Customer Support Agent',
     blurb: 'CRM, tickets, masked profiles, free-text PII masking.',
     email: 'support@nishjay.demo',
-    home: '/workspace',
-    nav: ws,
-    modules: ['Customer CRM & search', 'Ticket queue', 'NER note masking demo', 'Emergency-unmask request'],
+    home: '/support/overview',
+    nav: SUPPORT_NAV,
+    modules: ['Assigned customers & notes', 'Masked customer records', 'Blind checks', 'Dual-approval temporary access', 'Privacy-preserving AI assistant'],
   },
   {
     id: 'analyst',

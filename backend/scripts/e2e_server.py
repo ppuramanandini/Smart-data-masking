@@ -9,8 +9,8 @@ refuses foreign tables). ``nishjay_dev`` is never touched. ``serve`` runs the pr
 ``python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port <E2E_PORT> --reload``, with DATABASE_URL
 pointed at the test database for that process only. No URL or password is printed.
 
-Accounts (all with E2E_PASSWORD; synthetic, test database only): e2e.admin@, e2e.support@, e2e.analyst@,
-e2e.support2@ (deactivated) at nishjay.test. Their ids are printed as JSON for the e2e test.
+Accounts (all with E2E_PASSWORD; synthetic, test database only): e2e.admin@, e2e.admin2@ (second approver),
+e2e.support@, e2e.analyst@, e2e.support2@ (deactivated) at nishjay.test. Their ids are printed as JSON for the e2e test.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ from app.models.enums import RoleCode  # noqa: E402
 
 ACCOUNTS = [
     ("e2e.admin@nishjay.test", "E2E Admin", RoleCode.ADMIN, True),
+    ("e2e.admin2@nishjay.test", "E2E Second Approver", RoleCode.ADMIN, True),  # Task 05: dual approval needs two admins
     ("e2e.support@nishjay.test", "E2E Support", RoleCode.SUPPORT, True),
     ("e2e.analyst@nishjay.test", "E2E Analyst", RoleCode.ANALYST, True),
     ("e2e.support2@nishjay.test", "E2E Former Support", RoleCode.SUPPORT, False),

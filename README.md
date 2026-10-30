@@ -6,19 +6,22 @@ React + TypeScript + Vite. Plain CSS design tokens (ivory / forest / copper pale
 HttpOnly session cookies, CSRF protection, rate limiting, server-side permissions). **The Admin dashboard is fully
 integrated with the backend and MySQL**: every Admin page (Overview, Datasets, PII Discovery, Policy Studio, Users &
 Roles, Access Requests, Audit History) reads and writes through `/api/v1/admin`, and the server enforces every
-permission. Still synthetic or simulated in the browser: the **Agent Activity Center**, the **AI assistant** and
-the **non-admin role workspaces**. See `PROJECT_STATUS.md`.
+permission. **Task 05: the Customer Support Agent workspace is fully integrated** (six sections under `/support/*`,
+navy/teal theme scoped to that role): assignments, notes, masked records, blind checks, dual-approval temporary
+access (with the Admin pages Access Approvals and Support Assignments) and a privacy-preserving AI assistant, all
+through `/api/v1/support`. Still synthetic or simulated: the **Agent Activity Center**, the admin's mock assistant
+panel and the analyst / fraud / loan workspaces. See `PROJECT_STATUS.md`.
 
 ## Tests
 
 ```bash
-npm test             # unit/component tests (Vitest + RTL); the Admin API is the in-memory fake in src/test/fakeAdmin.ts
+npm test             # unit/component tests (Vitest + RTL); in-memory API fakes in src/test/fakeAdmin.ts and fakeSupport.ts
 npm run typecheck
 npm run build
 npm run test:e2e     # LIVE: the frontend's API client against real FastAPI + the MySQL *_test database (see below)
 ```
 
-The live e2e check (`src/e2e/admin.e2e.ts`) needs three terminals and NEVER uses `nishjay_dev`:
+The live e2e checks (`src/e2e/admin.e2e.ts`, `src/e2e/support.e2e.ts`) need three terminals and NEVER use `nishjay_dev`:
 
 ```bash
 # backend/ : reset the *_test database, create synthetic e2e accounts, then serve it on 127.0.0.1:8010 (APP_ENV=test)
@@ -54,7 +57,15 @@ There are **no built-in passwords**. Accounts are created by an administrator wi
 | `/access` | Admin: access requests (`data_access` decisions) with filters, dates, pagination; alerts shown as unavailable |
 | `/audit` | Admin: audit history, filter by event/result/role/dataset/user/date, keyset pagination |
 | `/agents` | Agent Activity Center (**simulated**): 5 runnable scenarios, Run/Pause/Resume/Reset, timeline, risk gauge, tools, approvals |
-| `/workspace` | Role workspace: that role's masking policy + masked sample table |
+| `/approvals` | Admin (Task 05): temporary access requests; approve / reject / revoke (two different approvers, never the requester) |
+| `/assignments` | Admin (Task 05): assign call / email / follow-up / case tasks to active support agents |
+| `/support/overview` | Support (Task 05): workload counts, today's queue, recent notifications, quick actions |
+| `/support/customers` | Support: own assignments (date, search, filter chips, sort), drawer with notes, completion, follow-up |
+| `/support/records` | Support: source/table/field chosen from the server schema, masked results, record drawer with "Why masked?", blind checks, access request |
+| `/support/masking` | Support: Effective Masking (read-only) and Access Requests (form, status cards, approvals, countdown) |
+| `/support/assistant` | Support: AI assistant (Explain / Analyze / Draft Email), real Privacy Processing stages, copy / edit / review; no send |
+| `/support/activity` | Support: persisted notifications (read state) and My Activity (own audit events) |
+| `/workspace` | Analyst / fraud / loan workspace: that role's masking policy + masked sample table (still synthetic) |
 
 Shell (sidebar, search, notifications) and the AI assistant button/panel are on every authenticated page.
 

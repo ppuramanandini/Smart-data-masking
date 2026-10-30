@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom'
-import { Bell, Bot, Database, FileSearch, History, LayoutDashboard, LogOut, Search, Layers, ScanSearch, ShieldCheck, Users, type LucideIcon } from 'lucide-react'
+import { Activity, Bell, Bot, ClipboardList, Database, EyeOff, FileSearch, History, KeyRound, LayoutDashboard, LogOut, Search, Layers, ScanSearch, ShieldCheck, Sparkles, UserRoundSearch, Users, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'framer-motion'
 import { useAuth } from '../services/auth'
 import { CUSTOMERS } from '../data/mock'
@@ -8,6 +8,9 @@ import { maskCustomer } from '../services/masking'
 import { adminApi, type AuditEvent, type Health } from '../services/admin'
 import { fmtDate } from './admin'
 import AssistantPanel from './AssistantPanel'
+import { SupportAssistantFab } from './SupportAssistant'
+import { NotificationList } from './support'
+import { notificationsApi, type NotificationItem } from '../services/support'
 import ShieldMark from './ShieldMark'
 
 const NAV_ICONS: Record<string, LucideIcon> = {
@@ -20,6 +23,14 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   '/users': Users,
   '/access': FileSearch,
   '/audit': History,
+  '/approvals': KeyRound,
+  '/assignments': ClipboardList,
+  '/support/overview': LayoutDashboard,
+  '/support/customers': Users,
+  '/support/records': UserRoundSearch,
+  '/support/masking': EyeOff,
+  '/support/assistant': Sparkles,
+  '/support/activity': Activity,
 }
 
 export default function Shell() {
@@ -30,6 +41,13 @@ export default function Shell() {
   const [bell, setBell] = useState(false)
   const bellRef = useRef<HTMLDivElement>(null)
   const isAdmin = role?.id === 'admin'
+  // Task 05: the support workspace uses persisted notifications from the server (no bundled texts).
+  const isSupport = role?.id === 'support'
+  const [inbox, setInbox] = useState<{ items: NotificationItem[]; unread: number } | null>(null)
+  const [inboxError, setInboxError] = useState(false)
+  const [inboxTick, setInboxTick] = useState(0)
+  const [profile, setProfile] = useState(false)
+  const profileRef = useRef<HTMLDivElement>(null)
   // Admin only: real data from the backend instead of the prototype's fixed notification texts.
   const [alerts, setAlerts] = useState<AuditEvent[] | null>(null)
   const [alertsError, setAlertsError] = useState(false)
@@ -55,6 +73,25 @@ export default function Shell() {
     )
     return () => ac.abort()
   }, [bell, isAdmin])
+
+  useEffect(() => {
+    if (!isSupport) return
+    const ac = new AbortController()
+    notificationsApi.list({ limit: 6 }, ac.signal).then(
+      (d) => { setInbox({ items: d.items, unread: d.unread_count }); setInboxError(false) },
+      (e) => !ac.signal.aborted && e?.name !== 'AbortError' && setInboxError(true),
+    )
+    return () => ac.abort()
+  }, [isSupport, loc.pathname, bell, inboxTick])
+
+  useEffect(() => {
+    if (!profile) return
+    const close = (e: MouseEvent) => { if (!profileRef.current?.contains(e.target as Node)) setProfile(false) }
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setProfile(false)
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
+  }, [profile])
 
   useEffect(() => {
     if (!bell) return
@@ -85,7 +122,7 @@ export default function Shell() {
 
   const term = q.trim().toLowerCase()
   const pageHits = term ? role.nav.filter((n) => n.label.toLowerCase().includes(term)) : []
-  const custHits = term && !isAdmin // the admin search covers pages only: no bundled sample records
+  const custHits = term && !isAdmin && !isSupport // admin and support search pages only: no bundled sample records
     ? CUSTOMERS.filter((c) => c.id.toLowerCase().includes(term)).slice(0, 4).map((c) => maskCustomer(c, role.id))
     : []
 
@@ -104,11 +141,12 @@ export default function Shell() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="shell">
+      <div className={'shell' + (isSupport ? ' theme-support' : '')}>
         <aside className="sidebar">
           <div className="brand">
             <ShieldMark size={22} />
             <span className="wordmark">NISHJAY</span>
+            {isSupport && <span className="product">Smart Data Protection</span>}
           </div>
           <div className="sidebar-role">{role.label}</div>
           <LayoutGroup id="nav">
@@ -136,7 +174,7 @@ export default function Shell() {
                   : health === 'error' ? <><span className="st-dot bad" /> Health unavailable</>
                     : <><span className={health.status === 'ok' ? 'live-dot' : 'st-dot bad'} /> {health.status === 'ok' ? 'All systems healthy' : 'System degraded'}</>}
               </div>
-            ) : (
+            ) : isSupport ? null : (
               <div className="engine"><span className="live-dot" /> Policy engine online</div>
             )}
             <div className="user-chip">
@@ -168,7 +206,7 @@ export default function Shell() {
             </div>
             <div className="search">
               <Search size={15} />
-              <input placeholder={isAdmin ? 'Search pages' : 'Search pages or customer IDs'} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Global search" />
+              <input placeholder={isAdmin || isSupport ? 'Search pages' : 'Search pages or customer IDs'} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Global search" />
               {term && (
                 <div className="dropdown">
                   {pageHits.map((p) => (
@@ -188,15 +226,23 @@ export default function Shell() {
               )}
             </div>
             <div className="row gap-sm" style={{ position: 'relative' }} ref={bellRef}>
-              <button className="icon-btn" aria-label="Notifications" aria-expanded={bell} onClick={() => setBell((b) => !b)}>
+              {isSupport && <span className="role-chip">{role.label}</span>}
+              <button className="icon-btn" aria-label={isSupport && inbox ? 'Notifications (' + inbox.unread + ' unread)' : 'Notifications'} aria-expanded={bell} onClick={() => setBell((b) => !b)}>
                 <Bell size={17} />
-                {!isAdmin && <span className="dot" />}
+                {isSupport ? (inbox && inbox.unread > 0 && <span className="count" aria-hidden="true">{inbox.unread > 99 ? '99+' : inbox.unread}</span>) : !isAdmin && <span className="dot" />}
               </button>
               <AnimatePresence>
                 {bell && (
                   <motion.div className="dropdown right" initial={{ opacity: 0, y: -6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
                     <div className="dropdown-title">{isAdmin ? 'Recent denied and failed events' : 'Notifications'}</div>
-                    {isAdmin ? (
+                    {isSupport ? (
+                      inboxError ? <div className="empty-row">Could not load notifications.</div>
+                        : !inbox ? <div className="empty-row">Loading…</div>
+                          : <>
+                            <NotificationList items={inbox.items} compact onChanged={() => setInboxTick((t) => t + 1)} />
+                            <button onClick={() => go('/support/activity')}><span>View all notifications</span><small>{inbox.unread} unread</small></button>
+                          </>
+                    ) : isAdmin ? (
                       alertsError ? <div className="empty-row">Could not load events.</div>
                         : alerts === null ? <div className="empty-row">Loading…</div>
                           : alerts.length === 0 ? <div className="empty-row">No denied or failed events.</div>
@@ -215,13 +261,26 @@ export default function Shell() {
                   </motion.div>
                 )}
               </AnimatePresence>
+              {isSupport && (
+                <div className="profile" ref={profileRef} style={{ position: 'relative' }}>
+                  <button className="avatar-btn" aria-label="Profile menu" aria-expanded={profile} onClick={() => setProfile((p) => !p)}>{initials}</button>
+                  {profile && (
+                    <div className="dropdown right" role="menu">
+                      <div className="dropdown-title">{user.fullName}</div>
+                      <div className="empty-row mono">{user.email}</div>
+                      <div className="empty-row">{role.label}</div>
+                      <button role="menuitem" onClick={async () => { setProfile(false); await logout(); nav('/login') }}><span>Sign out</span><LogOut size={14} /></button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
           <main className="content" key={loc.pathname}>
             <Outlet />
           </main>
         </div>
-        <AssistantPanel />
+        {isSupport ? <SupportAssistantFab /> : <AssistantPanel />}
       </div>
     </MotionConfig>
   )

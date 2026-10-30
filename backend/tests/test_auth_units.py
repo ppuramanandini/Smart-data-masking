@@ -82,6 +82,7 @@ def test_unknown_or_retired_roles_get_no_permissions(retired):
 ADMIN_ONLY = {
     Permission.OVERVIEW_VIEW, Permission.AGENTS_VIEW, Permission.AUDIT_READ, Permission.SESSIONS_REVOKE,
     Permission.DATASETS_MANAGE, Permission.POLICIES_MANAGE, Permission.USERS_MANAGE,  # Task 04
+    Permission.SUPPORT_TASKS_MANAGE, Permission.ACCESS_APPROVE,  # Task 05: assignments, temporary-access approvals
 }  # fmt: skip
 
 
@@ -103,9 +104,13 @@ def test_role_permission_matrix(role):
     if role is RoleCode.ADMIN:
         assert perms == ADMIN_ONLY | {Permission.SESSION_READ} | DATA_READ[role]
         assert Permission.WORKSPACE_VIEW not in perms
+    elif role is RoleCode.SUPPORT:
+        # Task 05: the support agent has its own workspace API instead of the bundled-mock workspace page.
+        assert perms == {Permission.SESSION_READ, Permission.SUPPORT_WORK} | DATA_READ[role]
+        assert not (ADMIN_ONLY & perms) and Permission.WORKSPACE_VIEW not in perms
     else:
         assert perms == {Permission.SESSION_READ, Permission.WORKSPACE_VIEW} | DATA_READ[role]
-        assert not (ADMIN_ONLY & perms)
+        assert not (ADMIN_ONLY & perms) and Permission.SUPPORT_WORK not in perms
 
 
 # ---------------------------------------------------------------- tokens
@@ -286,7 +291,7 @@ def test_inventory_detects_a_planted_unprotected_route():
 def test_admin_routes_require_admin_only_permissions():
     app = create_app(test_settings())
     admin_routes = [r for r in all_api_routes(app) if r.path.startswith("/api/v1/admin/")]
-    assert len(admin_routes) == 25  # Task 01C: 2; Task 04: users, datasets, policies, monitoring; +pii-findings (Prompt 2)
+    assert len(admin_routes) == 30  # Task 01C: 2; Task 04: 23 (+pii-findings); Task 05: support-tasks x2, access-approvals x3
     for route in admin_routes:
         if True:
             perms = {getattr(c, "required_permission", None) for c in _dependency_calls(route.dependant)} - {None}

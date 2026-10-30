@@ -32,7 +32,7 @@ def test_only_the_administrator_holds_the_new_permissions():
 def test_every_state_changing_admin_route_requires_csrf():
     app = create_app(test_settings())
     unsafe = [(m, r) for r in all_api_routes(app) if r.path.startswith("/api/v1/admin/") for m in r.methods - {"GET", "HEAD"}]
-    assert len(unsafe) == 10
+    assert len(unsafe) == 13  # Task 04: 10; Task 05: support-tasks, access-approval decision and revoke
     missing = [f"{m} {r.path}" for m, r in unsafe if require_csrf not in _dependency_calls(r.dependant)]
     assert missing == []
 

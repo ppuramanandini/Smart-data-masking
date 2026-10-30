@@ -37,6 +37,10 @@ class Permission(enum.StrEnum):
     DATASETS_MANAGE = "datasets:manage"  # /api/v1/admin/datasets: CSV upload, PII scan, import, discard
     POLICIES_MANAGE = "policies:manage"  # /api/v1/admin/policies: list, create, update, (de)activate rules
     USERS_MANAGE = "users:manage"  # /api/v1/admin/users: list, create, change role / status
+    # Task 05: Customer Support workspace and temporary access
+    SUPPORT_WORK = "support:work"  # /api/v1/support: own assignments, notes, records, blind checks, access requests, AI
+    SUPPORT_TASKS_MANAGE = "support_tasks:manage"  # /api/v1/admin/support-tasks: assign work to support agents
+    ACCESS_APPROVE = "access_requests:approve"  # /api/v1/admin/access-approvals: decide temporary access (two approvers)
 
 
 _NON_ADMIN = frozenset({Permission.SESSION_READ, Permission.WORKSPACE_VIEW})
@@ -56,9 +60,12 @@ ROLE_PERMISSIONS: dict[RoleCode, frozenset[Permission]] = {
             Permission.DATASETS_MANAGE,
             Permission.POLICIES_MANAGE,
             Permission.USERS_MANAGE,
+            Permission.SUPPORT_TASKS_MANAGE,
+            Permission.ACCESS_APPROVE,
         }
     ),
-    RoleCode.SUPPORT: _NON_ADMIN
+    # Task 05: the support agent works in the Customer Support workspace (no bundled-mock workspace page).
+    RoleCode.SUPPORT: frozenset({Permission.SESSION_READ, Permission.SUPPORT_WORK})
     | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.SUPPORT_TICKETS_READ, Permission.CRM_NOTES_READ},
     RoleCode.ANALYST: _NON_ADMIN | {Permission.CUSTOMERS_READ, Permission.TRANSACTIONS_READ, Permission.LOANS_READ},
     RoleCode.FRAUD: _NON_ADMIN

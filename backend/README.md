@@ -231,9 +231,11 @@ Errors have the shape `{"detail": "...", "code": "..."}`. Every response carries
 |---|:-:|:-:|:-:|:-:|:-:|
 | `session:read` | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `overview:view` · `agents:view` | ✓ | | | | |
-| `workspace:view` | | ✓ | ✓ | ✓ | ✓ |
+| `workspace:view` | | | ✓ | ✓ | ✓ |
+| `support:work` (Task 05) | | ✓ | | | |
 | `audit:read` · `sessions:revoke` | ✓ | | | | |
 | `datasets:manage` · `policies:manage` · `users:manage` (Task 04) | ✓ | | | | |
+| `support_tasks:manage` · `access_requests:approve` (Task 05) | ✓ | | | | |
 | `customers:read` | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `transactions:read` | | ✓ | ✓ | ✓ | |
 | `support_tickets:read` | | ✓ | | | |
@@ -512,7 +514,69 @@ cannot be demoted or deactivated. Audit: `user_created`, `user_updated`, `sessio
 All numbers come from persisted rows or live checks. Security incidents, emergency-unmask approvals,
 export requests and agent activity do not exist yet: they are listed in `unavailable` with
 `reason: not_implemented` instead of being estimated. "Access requests" are the privacy engine's
-`data_access` decisions; there is no request/approval workflow. Date ranges are limited to 366 days.
+`data_access` decisions; the dual-approval temporary access workflow is separate (Task 05, `/access-approvals`). Date ranges are limited to 366 days.
+
+---
+
+## Customer Support workspace (Task 05)
+
+Prefix `/api/v1/support`. Every route needs a session whose database role holds `support:work` (only the
+**support** role); writes also need the CSRF token and a trusted Origin. Identity always comes from the session.
+422 bodies never echo submitted values (notes and AI prompts can contain personal data). Migration **0006** adds
+`support_tasks`, `support_task_notes`, `notifications` and `temporary_access_requests` (all created empty) and ten
+audit event types.
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/overview` | Counts from the caller's own tasks/requests (assigned today = due today, follow-ups pending, new, open, overdue, pending access requests), the open-task queue, the last 5 notifications |
+| GET | `/tasks?day&q&filter&sort&limit&offset` | Only tasks assigned to the caller. `filter`: `all` (open), `call`, `email`, `follow_up`, `new`, `completed`; `sort`: `due`, `priority`, `updated`; `q`: title (literal), task id, or customer reference **only if** the policy shows references unmasked |
+| GET | `/tasks/{id}` | Task, masked customer card, related case (through the policy) and the customer's notes (text through the `crm_notes.note_text` policy) |
+| POST | `/tasks/{id}/notes` | Stores a `crm_notes` row (+ link to the task). **Never changes the task's status** |
+| POST | `/tasks/{id}/status` · `/complete` · `/follow-up` | `pending` / `in_progress`; explicit completion (409 if already completed); a new follow-up task due in the next 180 days |
+| GET | `/activity?q&outcome&before_id&limit` | The caller's own `audit_events` (identifiers and reason codes only) |
+| GET | `/sources` | Data sources → tables the role may read → columns with the caller's effective policy (`allowed`, `strategy`, `searchable`) |
+| GET | `/records?source&table&field&value&sort&order` | Masked rows. Identifiers are checked against the catalog; the value is bound. Searching or sorting needs the field to be visible **unmasked** (otherwise 403 `filter_not_permitted`) |
+| GET | `/records/{source}/{table}/{id}` | One masked record, a plain-language explanation per field (strategy, rule id, classification, reason), related cases and notes, and the values of an **active temporary grant** in a separate `granted` block |
+| GET | `/masking/{table}` | The effective masking for the caller's role (read-only) |
+| GET/POST | `/blind-checks/rules` · `/blind-checks` | Approved rules (code-defined, versioned) and a run: TRUE / FALSE / not evaluable plus the audit event id. Only for customers assigned to the caller; rate limited (10 per 10 min, 3 per customer and rule per hour) |
+| GET/POST | `/access-requests[/requestable][/{id}]`, `/access-requests/{id}/revoke` | Temporary access requests (see below); the requester may withdraw or end early |
+| GET/POST | `/assistant/status` · `/assistant` | The AI privacy gateway (see below) |
+
+`/api/v1/notifications` (any signed-in user, own rows only): `GET` (with `unread_only`, `before_id`), `POST /{id}/read`,
+`POST /read-all`. Messages hold references and reason codes only.
+
+Admin side (`/api/v1/admin`): `GET/POST /support-tasks` (`support_tasks:manage`: assign work to an **active support
+agent**; the customer must exist and a related case must belong to it; titles are sanitised; the agent is notified)
+and `GET /access-approvals`, `POST /access-approvals/{id}/decision`, `POST /access-approvals/{id}/revoke`
+(`access_requests:approve`).
+
+### Temporary access (dual approval)
+
+* A support agent asks for 1–10 catalog fields of **one** record of `customers`, `transactions`, `support_tickets`
+  or `crm_notes`, belonging to a customer they work on, for 1–30 minutes, with a reason (sanitised before storage).
+* Nothing is visible until **two different approvers** (users with `access_requests:approve`, i.e. administrators;
+  never the requester) have approved. Any rejection ends the request. Decisions run in one transaction that locks
+  the row (`SELECT … FOR UPDATE`): concurrent second approvals produce exactly one grant; the other gets 409.
+  MySQL CHECK constraints back this up (no self-approval, distinct approvers, no grant without two approvals,
+  grant length 1 s – 30 min).
+* A grant is used only by the requester, for that record and those fields, on the record-detail endpoint, while
+  `now < expires_at` (server clock, checked on every request). It is audited as `data_access` with reason
+  `temporary_grant:<id>`. Expired rows are marked `expired` (with a notification) when the server next sees them;
+  enforcement never depends on that. Approvers can revoke; revocation is immediate.
+* **Two administrator accounts are needed** to approve anything. With one administrator, requests stay pending.
+
+### AI privacy gateway
+
+`POST /assistant` with `mode` (`explain`, `analyze`, `draft_email`), `prompt` (≤ 4000 chars) and optional record
+context (`table` + `record_id`, read through the policy, already masked). Stages, each reported as it really ran:
+detection (Task 03 detector + **pattern-based** name detection, **not NER**) → placeholders (`[PERSON_1]`,
+`[CARD_1]`, …; the map lives only in server memory for that request) → re-scan (anything left: **blocked**, nothing
+sent) → model (Groq, only if `GROQ_API_KEY` is set; only the sanitised text is sent; the key stays on the server) →
+validation (unknown or malformed placeholders and identifiers the model invented are removed) → restoration (names
+and customer references as typed; email, phone, card, account, Aadhaar and PAN only masked; a full card number is
+never restored) → a draft for human review. **Without a key** nothing leaves the server: `explain`/`analyze` return
+`model_unavailable`; `draft_email` uses a clearly labelled local template. No email service exists, so nothing can
+be sent. One `ai_request` audit event per run (mode and status only); 20 runs per 10 minutes per user.
 
 ---
 

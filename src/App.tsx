@@ -11,7 +11,15 @@ import PiiDiscovery from './pages/admin/PiiDiscovery'
 import Policies from './pages/admin/Policies'
 import Users from './pages/admin/Users'
 import { AccessRequests, AuditHistory } from './pages/admin/EventLog'
+import Approvals from './pages/admin/Approvals'
+import Assignments from './pages/admin/Assignments'
 import AgentCenter from './pages/agent/AgentCenter'
+import SupportOverview from './pages/support/Overview'
+import AssignedCustomers from './pages/support/AssignedCustomers'
+import CustomerRecords from './pages/support/CustomerRecords'
+import MaskingAccess from './pages/support/MaskingAccess'
+import SupportAssistant from './pages/support/Assistant'
+import SupportActivity from './pages/support/Activity'
 import RoleHome from './pages/RoleHome'
 
 // Route guards decide what to SHOW. They are not a security boundary: the backend enforces
@@ -54,7 +62,16 @@ export default function App() {
         <Route path="/users" element={<Guard need="users:manage"><Users /></Guard>} />
         <Route path="/access" element={<Guard need="audit:read"><AccessRequests /></Guard>} />
         <Route path="/audit" element={<Guard need="audit:read"><AuditHistory /></Guard>} />
+        <Route path="/approvals" element={<Guard need="access_requests:approve"><Approvals /></Guard>} />
+        <Route path="/assignments" element={<Guard need="support_tasks:manage"><Assignments /></Guard>} />
         <Route path="/agents" element={<Guard need="agents:view"><AgentCenter /></Guard>} />
+        {/* Task 05: Customer Support workspace (six sections; the server enforces support:work on every API call) */}
+        <Route path="/support/overview" element={<Guard need="support:work"><SupportOverview /></Guard>} />
+        <Route path="/support/customers" element={<Guard need="support:work"><AssignedCustomers /></Guard>} />
+        <Route path="/support/records" element={<Guard need="support:work"><CustomerRecords /></Guard>} />
+        <Route path="/support/masking" element={<Guard need="support:work"><MaskingAccess /></Guard>} />
+        <Route path="/support/assistant" element={<Guard need="support:work"><SupportAssistant /></Guard>} />
+        <Route path="/support/activity" element={<Guard need="support:work"><SupportActivity /></Guard>} />
         <Route path="/workspace" element={<Guard need="workspace:view"><RoleHome /></Guard>} />
       </Route>
       <Route path="*" element={<Navigate to="/login" replace />} />

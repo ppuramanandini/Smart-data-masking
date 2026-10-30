@@ -35,12 +35,13 @@ class AuditWriter:
         with self._engine.begin() as conn:
             self.record_in(conn, event_type, outcome, **fields)
 
-    def record_in(self, conn: Connection, event_type: AuditEventType, outcome: AuditOutcome, **fields: Any) -> None:
+    def record_in(self, conn: Connection, event_type: AuditEventType, outcome: AuditOutcome, **fields: Any) -> int:
         """Write one event inside the caller's transaction: the change and its audit row commit together,
-        and a failed audit write rolls the change back (fail closed)."""
+        and a failed audit write rolls the change back (fail closed). Returns the event id."""
         row = self._row(event_type, outcome, **fields)
-        conn.execute(insert(AuditEvent.__table__).values(**row))
+        event_id = conn.execute(insert(AuditEvent.__table__).values(**row)).inserted_primary_key[0]
         log.info("audit %s %s actor=%s reason=%s", event_type.value, outcome.value, row["actor_user_id"], row["reason"])
+        return int(event_id)
 
     def _row(
         self,

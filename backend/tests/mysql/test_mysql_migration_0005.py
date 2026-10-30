@@ -22,7 +22,7 @@ def _version(engine) -> str:  # noqa: ANN001
 
 
 def test_head_creates_empty_registry_tables(db):
-    assert _version(db) == HEAD_REVISION == "0005"
+    assert _version(db) == HEAD_REVISION  # 0005 or later (Task 05 added 0006 on top)
     tables = set(inspect(db).get_table_names())
     assert {"datasets", "dataset_pii_findings", "dataset_staging_rows"} <= tables
     with db.connect() as c:
@@ -64,7 +64,7 @@ def test_downgrade_refuses_while_the_registry_holds_data(mysql_url, db):
     with db.connect() as c:
         assert c.execute(text("SELECT COUNT(*) FROM audit_events WHERE event_type = 'policy_changed'")).scalar_one() == 0
     command.upgrade(alembic_config(mysql_url), "head")
-    assert _version(db) == "0005"
+    assert _version(db) == HEAD_REVISION
 
 
 def test_upgrade_from_0004_keeps_existing_rows(mysql_url, db):

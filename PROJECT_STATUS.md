@@ -1,6 +1,6 @@
 # NISHJAY — Project Status
 
-_Last updated: 2026-10-30 · Task 04 / Stage B Prompt 2 (Admin dashboard integration) on Prompt 1 (Admin backend foundation), on top of Task 03 (privacy protection services), Task 02 (privacy engine) and Task 01C (authentication & authorization)_
+_Last updated: 2026-10-30 · Task 05 (Customer Support Agent workspace), on top of Task 04 / Stage B Prompt 2 (Admin dashboard integration) and Prompt 1 (Admin backend foundation), Task 03 (privacy protection services), Task 02 (privacy engine) and Task 01C (authentication & authorization)_
 
 | Part | State |
 |---|---|
@@ -12,7 +12,7 @@ _Last updated: 2026-10-30 · Task 04 / Stage B Prompt 2 (Admin dashboard integra
 | Privacy engine | **Real, tested, and used by every business-data endpoint** (Tasks 02–03). Backend, role-aware, field-level, default-deny decisions and deterministic masking; rules in MySQL `privacy_policy_rules` (**empty by default = deny everything**). See §0.2 and §0.3; administered through the Admin API and Policy Studio since Task 04 (§0, §0.1). |
 | Business-data API | **Real, read-only** (Task 03): `GET /api/v1/{customers,transactions,support-tickets,loans,kyc-documents,crm-notes}[/{id}]`. Every response goes through the protected-data service. With no policy rules every request returns 403. |
 | Frontend | Same design. Login, session restore, logout and expiry go through the API. No passwords or session data in browser storage. Route guards are UX only. |
-| Dashboards / data | **Admin pages: real backend data** (Overview, Datasets, PII Discovery, Policy Studio, Users & Roles, Access Requests, Audit History). **Still synthetic:** the Agent Activity Center, the AI assistant, the login hero samples and the non-admin role workspaces (bundled mock data and browser-side masking). |
+| Dashboards / data | **Admin pages: real backend data** (Overview, Datasets, PII Discovery, Policy Studio, Users & Roles, Access Requests, Audit History, and since Task 05 Access Approvals and Support Assignments). **Customer Support workspace: real** (Task 05, §0): six sections on `/api/v1/support`. **Still synthetic:** the Agent Activity Center, the admin's mock assistant panel, the login hero samples and the analyst / fraud / loan workspaces. |
 
 > Authentication decides *who* the caller is. Dataset permissions decide *which endpoints* they may call, and the
 > record scope decides *which rows*. The privacy engine decides *which fields, in what form*. The masking shown in the
@@ -20,7 +20,73 @@ _Last updated: 2026-10-30 · Task 04 / Stage B Prompt 2 (Admin dashboard integra
 
 ---
 
-## 0. Task 04 (Stage B, Prompt 2) — Admin dashboard integration
+## 0. Task 05 — Customer Support Agent workspace
+
+### Verification (Windows 11, Python 3.12.5, MySQL 8.0.40, Node 22.6.0, npm 10.8.2)
+
+| Check | Result |
+|---|---|
+| Baseline (`57c77af`, clean tree) | Task 04 recorded backend 1026 passed, frontend 101/101; dev and test at `0005` |
+| Backend `pytest --require-mysql` (final run) | **1096 passed**, 0 failed, 0 errors, exit 0, 13 min 27 s (1026 + 70 new). An earlier full run took 3 h 6 min and had **1 failure**: `test_mysql_schema.py::test_migration_creates_all_tables_innodb_utf8mb4` still expected the 0005 table set / CHECK and FK counts (fixed: +4 tables, CHECKs 33 → 48, FKs 17 → 30). Its slowness was not reproduced (the rerun's slowest test took 18 s; it overlapped with frontend builds and a database dump) |
+| Defect found by the new tests | The first CHECK constraints for dual approval were not NULL-safe (a CHECK that evaluates to UNKNOWN passes, so a grant after ONE approval was accepted). Rewritten with `IS NOT NULL` guards; `test_mysql_migration_0006` covers 8 invalid shapes |
+| Frontend `npm test` | **127/127** on three consecutive runs (101 + 26 new) |
+| `npm run typecheck` · `npm run build` | Pass · pass (existing >500 kB chunk warning only) |
+| Live e2e (`npm run test:e2e`, both suites): frontend API clients → Vite proxy (5199) → FastAPI (`APP_ENV=test`, 8010) → MySQL `nishjay_test` | **16/16** (Admin 8, Support 8). First attempt: Support 8/8, Admin 7/8 (the Admin e2e still expected schema revision `0005`; updated to `0006`) |
+| Development DB backup | `D:
+ishjay-task01C-auth-foundationackups
+ishjay_dev_rev0005_20261030_032719.sql` (40,019 bytes, `mysqldump --single-transaction`, 16 tables, "Dump completed" marker; tables in dump = live tables). Not restore-tested this time (restoring into `nishjay_test` was not done; the upgrade from 0005 with data kept is covered by `test_mysql_migration_0006`) |
+| `nishjay_dev` migration | `0005 → 0006 (head)`, `alembic check`: no drift. Four new tables empty. Between the backup and the upgrade a developer backend on port 8000 (not started by this task) recorded a sign-in (audit 31 → 33, sessions 12 → 13; login attempts 16 → 12 by the 24 h purge). The migration touches none of those tables |
+| `nishjay_test` | `0006 (head)` (reset by the suite and the e2e harness) |
+| `git diff --check`; secret / forbidden-file scan of the diff and new files | Clean |
+
+### What it is
+
+| Piece | Where |
+|---|---|
+| Migration **0006** (additive): `support_tasks`, `support_task_notes` (links `crm_notes` rows to tasks; `crm_notes` unchanged), `notifications`, `temporary_access_requests` with NULL-safe CHECK constraints (no self-approval, distinct approvers, no grant without two approvals, grant 1 s–30 min); 10 audit event types; guarded downgrade | `alembic/versions/20261030_0006_support_workspace.py`, `app/models/support.py` |
+| Permissions: `support:work` (support only; support no longer has `workspace:view`), `support_tasks:manage` and `access_requests:approve` (admin only) | `app/auth/permissions.py` |
+| Assignments, notes (into `crm_notes`, never completing a task), completion, follow-ups, overview, own activity; admin task assignment with notification | `app/services/support.py` |
+| Schema discovery, masked search (search/sort only on fields visible unmasked: engine filter rule), record detail with per-field explanations, grant values | `app/services/records.py`, `ProtectedDataService.search/get_many` |
+| Blind checks: 5 code-defined, versioned rules; Boolean only; assignment scope; rate limits; audited | `app/services/blind_check.py` |
+| Temporary access with dual approval, row-locked decisions, server-clock expiry on every read, revocation | `app/services/access_requests.py` |
+| Persisted notifications (references only) | `app/services/notifications.py`, `/api/v1/notifications` |
+| AI privacy gateway: detect → tokenise → re-scan (fail closed) → model (Groq if `GROQ_API_KEY`; else nothing sent) → validate → masked restoration → review | `app/services/ai_gateway.py` |
+| Routes | `app/api/routes/support.py`, `notifications.py`, `admin_support.py` |
+| Frontend: six support sections in a navy/teal theme scoped to `.theme-support`, top bar with product identity, role, unread bell, profile menu; floating assistant on every section; Admin pages **Access Approvals** and **Support Assignments** | `src/pages/support/*`, `src/components/support.tsx`, `SupportAssistant.tsx`, `Shell.tsx`, `src/pages/admin/Approvals.tsx`, `Assignments.tsx`, `src/services/support.ts` |
+| Tests: backend 5 files (support, access requests, AI gateway MySQL + unit, migration 0006, route inventory); frontend 26 tests on `src/test/fakeSupport.ts`; live e2e `src/e2e/support.e2e.ts` | |
+
+### Test expectation updates (intentional)
+
+Head revision 0005 → 0006 (`HEAD_REVISION`, `test_single_linear_head`, `test_mysql_migration_0005` now asserts
+`HEAD_REVISION`), table inventories (+4), CHECK counts 33 → 48, FKs 17 → 30, offline-SQL unique CHECKs 30 → 45 and
+`ck_audit_events_event_type` created four times, admin permission set (+2), support permission set (`workspace:view`
+→ `support:work`), admin route count 25 → 30, unsafe admin routes 10 → 13, and three frontend routing tests now expect
+each role's own home (`roleById(id).home`) instead of a hardcoded `/workspace` (support's home is `/support/overview`).
+No test was removed or skipped.
+
+### Limitations (real)
+
+* **No AI model is configured** in this environment (`GROQ_API_KEY` unset): Explain/Analyze report "model not
+  configured"; Draft Email uses a labelled local template. The Groq client is tested only against a stubbed
+  `httpx.post`; no real model call was made. **No email service exists**: drafts can be copied, never sent.
+* Name detection is **pattern-based, not NER** (honorifics, cue words, capitalised name pairs). Lower-case or
+  uncued names and addresses can be missed in prompts; a capitalised sentence-initial word can be absorbed into a
+  `[PERSON_n]` placeholder (over-redaction).
+* Approvals need **two administrator accounts**; `nishjay_dev` has one, so requests there stay pending until a second
+  administrator is created (Users & Roles). The admin approval UI exists (`/approvals`).
+* A grant adds values only to a record the agent can already open through the policy (dataset permission, record
+  scope and an `id` rule); it does not open a record the policy hides entirely.
+* `expired` status is written when the server next sees the row (enforcement uses `expires_at` on every read).
+* "Support case updated" notifications are not generated: tickets have no write path except CSV import.
+* Blind checks and temporary access are limited to customers the agent has a task or ticket for.
+* In `nishjay_dev` the business tables and `privacy_policy_rules` are empty, so the support pages show truthful
+  empty / "no policy" states until an administrator imports data and adds rules. All data is synthetic.
+* The analyst, fraud and loan workspaces and the Agent Activity Center are still synthetic (unchanged).
+* No browser automation (Playwright) was run; UI behaviour is covered by component tests and the API by the live e2e.
+
+---
+
+## 0.0 Task 04 (Stage B, Prompt 2) — Admin dashboard integration
 
 ### Verification (Windows 11, Python 3.12.5, MySQL 8.0.40, Node 22.6.0, npm 10.8.2)
 

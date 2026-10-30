@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderApp } from './test/renderApp'
-import { ROLES } from './data/roles'
+import { ROLES, roleById } from './data/roles'
 
 const path = () => screen.getByTestId('path').textContent
 const settled = () => waitFor(() => expect(screen.queryByText('Checking your session…')).not.toBeInTheDocument())
@@ -42,16 +42,16 @@ describe('role-based routing (client-side guards)', () => {
     await waitFor(() => expect(path()).toBe('/overview')) // <Navigate> redirects in an effect after the session check
   })
 
-  it.each(ROLES.map((r) => r.id))('%s is kept out of admin pages and lands on /workspace', async (id) => {
+  it.each(ROLES.map((r) => r.id))('%s is kept out of admin pages and lands on its own home', async (id) => {
     renderApp('/overview', id)
     await settled()
-    await waitFor(() => expect(path()).toBe('/workspace')) // <Navigate> redirects in an effect after the session check
+    await waitFor(() => expect(path()).toBe(roleById(id)!.home)) // <Navigate> redirects in an effect after the session check
   })
 
   it.each(ROLES.map((r) => r.id))('%s cannot open /agents', async (id) => {
     renderApp('/agents', id)
     await settled()
-    await waitFor(() => expect(path()).toBe('/workspace')) // <Navigate> redirects in an effect after the session check
+    await waitFor(() => expect(path()).toBe(roleById(id)!.home)) // <Navigate> redirects in an effect after the session check
   })
 
   it('non-admin workspace shows only that role’s nav', async () => {
@@ -94,7 +94,7 @@ describe('known limitation fixed: browser storage cannot grant access', () => {
     renderApp('/overview', 'support')
     sessionStorage.setItem('nishjay.session', 'admin')
     await settled()
-    await waitFor(() => expect(path()).toBe('/workspace')) // <Navigate> redirects in an effect after the session check
+    await waitFor(() => expect(path()).toBe('/support/overview')) // <Navigate> redirects in an effect after the session check
   })
 })
 

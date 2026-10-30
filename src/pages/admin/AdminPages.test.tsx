@@ -3,7 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderApp } from '../../test/renderApp'
 import { access, fakeAdmin, makeDataset } from '../../test/fakeAdmin'
-import { ROLES } from '../../data/roles'
+import { ROLES, roleById } from '../../data/roles'
 import type { PolicyRule } from '../../services/admin'
 
 // Isolated UI tests for the Admin pages against the in-memory Admin API fake (src/test/fakeAdmin.ts).
@@ -39,7 +39,7 @@ describe('Admin navigation and role boundaries', () => {
     const fa = fakeAdmin()
     for (const p of ['/datasets', '/policies', '/users', '/audit']) {
       const view = renderApp(p, id, { routes: fa.route })
-      await waitFor(() => expect(path()).toBe('/workspace'))
+      await waitFor(() => expect(path()).toBe(roleById(id)!.home)) // Task 05: support's home is /support/overview
       view.unmount()
     }
     expect(fa.state.requests).toEqual([])

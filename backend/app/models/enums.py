@@ -36,6 +36,17 @@ class AuditEventType(enum.StrEnum):
     DATASET_DISCARDED = "dataset_discarded"
     POLICY_CHANGED = "policy_changed"  # reason created / updated / activated / deactivated; record_id = rule id
     USER_UPDATED = "user_updated"  # role or status change by an administrator
+    # Task 05: Customer Support workspace. Identifiers and reason codes only, never values or prompt text.
+    TASK_ASSIGNED = "task_assigned"  # an administrator assigned a support task; record_id = task id
+    TASK_UPDATED = "task_updated"  # status change or completion; reason = new status
+    NOTE_ADDED = "note_added"  # resource crm_notes, record_id = note id
+    FOLLOWUP_SCHEDULED = "followup_scheduled"  # record_id = new task id
+    BLIND_CHECK = "blind_check"  # reason = rule:version:result; record_id = customer id
+    ACCESS_REQUESTED = "access_requested"  # temporary access request created; record_id = request id
+    ACCESS_DECIDED = "access_decided"  # approval or rejection by an approver; reason = decision
+    ACCESS_REVOKED = "access_revoked"
+    ACCESS_EXPIRED = "access_expired"
+    AI_REQUEST = "ai_request"  # privacy gateway run; reason = mode:status
 
 
 class AuditOutcome(enum.StrEnum):
@@ -179,3 +190,49 @@ class KycStatus(enum.StrEnum):
     VERIFIED = "verified"
     REJECTED = "rejected"
     EXPIRED = "expired"
+
+
+class SupportTaskType(enum.StrEnum):
+    """Task 05: what a support assignment asks the agent to do."""
+
+    CALL = "call"
+    EMAIL = "email"
+    FOLLOW_UP = "follow_up"
+    CASE = "case"
+
+
+class SupportTaskStatus(enum.StrEnum):
+    NEW = "new"
+    PENDING = "pending"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+
+
+class NotificationCategory(enum.StrEnum):
+    ASSIGNMENT = "assignment"  # a task was assigned to you
+    CASE_UPDATE = "case_update"
+    ACCESS_REQUEST = "access_request"  # (approvers) a request needs a decision
+    ACCESS_DECISION = "access_decision"  # (requester) approval, rejection, grant
+    ACCESS_EXPIRED = "access_expired"  # (requester) grant expired or revoked
+    BLIND_CHECK = "blind_check"
+    DENIED = "denied"  # a protected operation was denied by policy
+
+
+class NotificationLink(enum.StrEnum):
+    NONE = "none"
+    TASK = "task"
+    CUSTOMER = "customer"
+    ACCESS_REQUEST = "access_request"
+
+
+class AccessRequestStatus(enum.StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    EXPIRED = "expired"
+    REVOKED = "revoked"
+
+
+class ApprovalDecision(enum.StrEnum):
+    APPROVE = "approve"
+    REJECT = "reject"

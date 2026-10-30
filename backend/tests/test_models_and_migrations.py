@@ -18,7 +18,8 @@ BUSINESS_AND_IDENTITY = {"roles", "users", "customers", "transactions", "support
 AUTH_TABLES = {"auth_sessions", "login_attempts", "audit_events"}  # Task 01C, migration 0002
 PRIVACY_TABLES = {"privacy_policy_rules"}  # Task 02, migration 0003
 DATASET_TABLES = {"datasets", "dataset_pii_findings", "dataset_staging_rows"}  # Task 04, migration 0005
-EXPECTED_TABLES = BUSINESS_AND_IDENTITY | AUTH_TABLES | PRIVACY_TABLES | DATASET_TABLES
+SUPPORT_TABLES = {"support_tasks", "support_task_notes", "notifications", "temporary_access_requests"}  # Task 05, 0006
+EXPECTED_TABLES = BUSINESS_AND_IDENTITY | AUTH_TABLES | PRIVACY_TABLES | DATASET_TABLES | SUPPORT_TABLES
 
 
 def _ddl() -> str:
@@ -45,7 +46,7 @@ def test_constraint_and_index_names_fit_mysql_and_checks_are_unique_per_schema()
     checks = re.findall(r"CONSTRAINT (\w+) CHECK", ddl)
     dupes = [n for n, c in Counter(checks).items() if c > 1]
     assert not dupes, f"MySQL CHECK names must be unique per database: {dupes}"
-    assert len(checks) == 33  # 18 from 0001 + 3 from 0002 + 7 from 0003 + 5 from 0005
+    assert len(checks) == 48  # 18 from 0001 + 3 from 0002 + 7 from 0003 + 5 from 0005 + 15 from 0006
 
 
 def test_pii_columns_are_classified_and_commented():
@@ -82,7 +83,8 @@ def _cfg(buf: io.StringIO | None = None) -> Config:
 
 def test_single_linear_head():
     script = ScriptDirectory.from_config(_cfg())
-    assert script.get_heads() == ["0005"]
+    assert script.get_heads() == ["0006"]
+    assert script.get_revision("0006").down_revision == "0005"
     assert script.get_revision("0005").down_revision == "0004"
     assert script.get_revision("0004").down_revision == "0003"
     assert script.get_revision("0003").down_revision == "0002"
@@ -105,12 +107,12 @@ def test_offline_upgrade_renders_mysql_ddl(capsys):
     assert "ENGINE=InnoDB" in sql
     checks = re.findall(r"CONSTRAINT (\w+) CHECK", sql)
     # ck_roles_code is created twice in the script (0001, then narrowed in 0002),
-    # ck_audit_events_event_type three times (0002, widened in 0003 and again in 0005 for the Task 04 admin
-    # events) and ck_privacy_policy_rules_strategy twice (0003, then widened in 0004 for 'sanitize'):
-    # unique per final schema.
-    recreated = {"ck_roles_code": 2, "ck_audit_events_event_type": 3, "ck_privacy_policy_rules_strategy": 2}
+    # ck_audit_events_event_type four times (0002, widened in 0003, 0005 for the Task 04 admin events and 0006 for
+    # the Task 05 support events) and ck_privacy_policy_rules_strategy twice (0003, then widened in 0004 for
+    # 'sanitize'): unique per final schema.
+    recreated = {"ck_roles_code": 2, "ck_audit_events_event_type": 4, "ck_privacy_policy_rules_strategy": 2}
     final = [c for c in checks if c not in recreated]
-    assert len(final) == len(set(final)) == 30 and all(checks.count(c) == n for c, n in recreated.items())
+    assert len(final) == len(set(final)) == 45 and all(checks.count(c) == n for c, n in recreated.items())
     assert "INSERT INTO alembic_version (version_num) VALUES ('0001')" in sql
     assert "UPDATE alembic_version SET version_num='0002'" in sql
     assert "UPDATE alembic_version SET version_num='0003'" in sql
@@ -118,6 +120,9 @@ def test_offline_upgrade_renders_mysql_ddl(capsys):
     assert "UPDATE alembic_version SET version_num='0005'" in sql
     assert "'redact', 'sanitize')" in sql  # 0004: strategy CHECK gains 'sanitize'
     assert "'policy_changed', 'user_updated')" in sql  # 0005: admin audit events
+    assert "UPDATE alembic_version SET version_num='0006'" in sql
+    assert "'access_expired', 'ai_request')" in sql  # 0006: support audit events
+    assert "INSERT INTO temporary_access_requests" not in sql and "INSERT INTO notifications" not in sql  # start empty
     assert "INSERT INTO datasets" not in sql  # the registry starts empty
     assert "INSERT INTO privacy_policy_rules" not in sql  # no policy is seeded (default deny)
     for code in ("admin", "support", "analyst", "fraud", "loan"):

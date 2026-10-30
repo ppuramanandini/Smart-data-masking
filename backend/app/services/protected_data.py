@@ -34,6 +34,7 @@ from app.auth.permissions import Permission, permissions_for
 from app.models.banking import CrmNote, Customer, KycDocument, Loan, SupportTicket, Transaction
 from app.models.enums import AuditEventType, AuditOutcome, PrivacyOperation, RoleCode
 from app.privacy import AccessRequest, PrivacyEngine, Principal, Reason
+from app.privacy.catalog import CATALOG
 from app.privacy.engine import FAILURE_REASONS, AuditSink, DataUnavailableError
 
 log = logging.getLogger("nishjay.data")
@@ -41,6 +42,7 @@ log = logging.getLogger("nishjay.data")
 DEFAULT_LIMIT = 25
 MAX_LIMIT = 100
 MAX_OFFSET = 10_000
+MAX_BATCH_IDS = 100
 
 # A scope returns extra WHERE conditions for the principal (empty = every row of the resource).
 Scope = Callable[[Principal, Table], Sequence[ColumnElement[bool]]]
@@ -222,6 +224,78 @@ class ProtectedDataService:
             raise RecordNotFound(Reason.NOT_FOUND.value)
         return ProtectedRecord(result.records[0], _strategies(result))
 
+    def search(
+        self,
+        principal: Principal,
+        resource: str,
+        *,
+        field: str | None = None,
+        value: Any = None,
+        sort: str | None = None,
+        descending: bool = False,
+        limit: int = DEFAULT_LIMIT,
+        offset: int = 0,
+        http_request: Request | None = None,
+    ) -> ProtectedPage:
+        """Task 05: equality search on ANY catalog field of the resource, optionally sorted by one field.
+
+        Both the searched and the sorted field are passed to the engine as filter fields, so each must be
+        visible UNMASKED to the caller: a match, and an ordering, would otherwise reveal masked values.
+        Identifiers are checked against the catalog (never taken from the request into SQL); the value is
+        a bound parameter.
+        """
+        spec, scope = self._authorize(principal, resource, PrivacyOperation.READ.value, http_request)
+        if type(limit) is not int or type(offset) is not int or not (1 <= limit <= MAX_LIMIT and 0 <= offset <= MAX_OFFSET):
+            raise InvalidQuery("invalid_page")
+        catalog = CATALOG.get(spec.name, {})
+        if field is not None and field not in catalog:
+            raise InvalidQuery("unknown_filter")
+        if sort is not None and sort not in catalog:
+            raise InvalidQuery("unknown_sort")
+        conditions = [*scope, *((spec.table.c[field] == value,) if field is not None else ())]
+        order = []
+        if sort is not None:
+            order.append(spec.table.c[sort].desc() if descending else spec.table.c[sort].asc())
+        filter_fields = tuple(dict.fromkeys(f for f in (field, sort) if f is not None))
+        more: list[bool] = []
+
+        def fetch(fields: tuple[str, ...]) -> list[dict[str, Any]]:
+            rows = self._select(spec.table, fields, conditions, limit=limit + 1, offset=offset, order=order)
+            more.append(len(rows) > limit)
+            return rows[:limit]
+
+        result = self._run(principal, spec, fetch, filter_fields=filter_fields, record_id=None, http_request=http_request)
+        return ProtectedPage(result.records, _strategies(result), limit, offset, bool(more and more[0]))
+
+    def get_many(
+        self,
+        principal: Principal,
+        resource: str,
+        ids: Sequence[int],
+        *,
+        fields: Sequence[str] | None = None,
+        http_request: Request | None = None,
+    ) -> ProtectedPage:
+        """Task 05: several records by id in ONE decision and ONE audit event (e.g. the customers of a task
+        list). Like ``get``, a lookup by id is a filter on ``id``, which must be visible unmasked; records
+        outside the caller's scope are simply absent."""
+        spec, scope = self._authorize(principal, resource, PrivacyOperation.READ.value, http_request)
+        wanted = sorted({i for i in ids if type(i) is int and 1 <= i < 2**63})
+        if len(wanted) != len(set(ids)) or len(wanted) > MAX_BATCH_IDS:
+            raise InvalidQuery("invalid_id")
+        requested = tuple(dict.fromkeys(("id", *fields))) if fields is not None else None
+        if not wanted:
+            return ProtectedPage([], {}, MAX_BATCH_IDS, 0, False)
+        conditions = [*scope, spec.table.c.id.in_(wanted)]
+
+        def fetch(fields_: tuple[str, ...]) -> list[dict[str, Any]]:
+            return self._select(spec.table, fields_, conditions, limit=len(wanted), offset=0)
+
+        result = self._run(
+            principal, spec, fetch, filter_fields=("id",), record_id=None, http_request=http_request, fields=requested
+        )
+        return ProtectedPage(result.records, _strategies(result), MAX_BATCH_IDS, 0, False)
+
     # ------------------------------------------------------------------ internals
 
     def _authorize(
@@ -251,8 +325,8 @@ class ProtectedDataService:
             raise ProtectionUnavailable("audit_unavailable") from None
         raise AccessDenied(reason)
 
-    def _run(self, principal: Principal, spec: ResourceSpec, fetch, *, filter_fields, record_id, http_request):  # noqa: ANN001, ANN202
-        request = AccessRequest(resource=spec.name, operation=PrivacyOperation.READ.value)
+    def _run(self, principal: Principal, spec: ResourceSpec, fetch, *, filter_fields, record_id, http_request, fields=None):  # noqa: ANN001, ANN202
+        request = AccessRequest(resource=spec.name, operation=PrivacyOperation.READ.value, fields=fields)
         try:
             result = self._privacy.protect_query(
                 principal, request, fetch, filter_fields=filter_fields, record_id=record_id, http_request=http_request
@@ -272,9 +346,10 @@ class ProtectedDataService:
         raise AccessDenied(reason.value)
 
     def _select(
-        self, table: Table, fields: tuple[str, ...], conditions: Sequence[ColumnElement[bool]], *, limit: int, offset: int
+        self, table: Table, fields: tuple[str, ...], conditions: Sequence[ColumnElement[bool]], *, limit: int, offset: int,
+        order: Sequence[Any] = (),
     ) -> list[dict[str, Any]]:
-        query = select(*(table.c[f] for f in fields)).where(*conditions).order_by(table.c.id).limit(limit).offset(offset)
+        query = select(*(table.c[f] for f in fields)).where(*conditions).order_by(*order, table.c.id).limit(limit).offset(offset)
         with self._engine_provider().connect() as conn:
             return [dict(row._mapping) for row in conn.execute(query)]
 

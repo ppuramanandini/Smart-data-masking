@@ -6,9 +6,11 @@ from app.models.datasets import Dataset, DatasetPiiFinding, DatasetStagingRow
 from app.models.identity import Role, User
 from app.models.privacy import PrivacyPolicyRule
 from app.models.security import AuditEvent, AuthSession, LoginAttempt
+from app.models.support import Notification, SupportTask, SupportTaskNote, TemporaryAccessRequest
 
 __all__ = [
     "AuditEvent", "AuthSession", "Base", "CrmNote", "Customer", "Dataset", "DatasetPiiFinding",
     "DatasetStagingRow", "KycDocument", "Loan", "LoginAttempt", "PrivacyPolicyRule", "Role",
     "SupportTicket", "Transaction", "User",
+    "Notification", "SupportTask", "SupportTaskNote", "TemporaryAccessRequest",
 ]  # fmt: skip
