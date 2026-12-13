@@ -24,6 +24,9 @@ from app.services.protected_data import ProtectedDataService
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = get_settings()
+    from app.db import relocation
+
+    relocation.apply(settings)
     clock = Clock()
     database = Database(settings)
     audit = AuditWriter(lambda: database.engine, clock)

@@ -47,12 +47,21 @@ from app.models.enums import DatasetStatus, PiiScanStatus, ValidationStatus
 
 # Tables an upload may target. Mirrors app.services.csv_import.IMPORT_SPECS (a unit test keeps them equal).
 IMPORT_RESOURCES = ("customers", "transactions", "support_tickets", "loans", "kyc_documents", "crm_notes", "accounts", "fraud_alerts")
+# Task 10 (migration 0010): any well-formed CSV, validated and PII-scanned for review only; never imported anywhere.
+REVIEW_RESOURCE = "pii_review"
+# Task 10 (migration 0011): a file in the layout of one of the nine imported source datasets, stored in the registry only
+# (the source tables themselves are read-only). Mirrors app.privacy.source_catalog.SOURCE_TABLES (a unit test keeps them equal).
+SOURCE_RESOURCES = (
+    "src_branches", "src_customers", "src_kyc_records", "src_international_customers", "src_accounts", "src_cards",
+    "src_transactions", "src_support_tickets", "src_loan_applications",
+)  # fmt: skip
+DATASET_RESOURCES = (*IMPORT_RESOURCES, REVIEW_RESOURCE, *SOURCE_RESOURCES)
 
 
 class Dataset(TimestampMixin, Base):
     __tablename__ = "datasets"
     __table_args__ = (
-        CheckConstraint(f"resource IN ({', '.join(repr(r) for r in IMPORT_RESOURCES)})", name="resource_allowed"),
+        CheckConstraint(f"resource IN ({', '.join(repr(r) for r in DATASET_RESOURCES)})", name="resource_allowed"),
         CheckConstraint("size_bytes >= 0 AND row_count >= 0 AND column_count >= 0 AND error_count >= 0", name="counts_non_negative"),
         Index(None, "status", "created_at"),
         Index(None, "resource", "created_at"),

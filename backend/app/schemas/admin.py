@@ -17,7 +17,7 @@ from typing import Annotated, Any
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints, field_validator, model_validator
 
 from app.auth.passwords import MAX_PASSWORD_LENGTH
-from app.models.datasets import IMPORT_RESOURCES
+from app.models.datasets import DATASET_RESOURCES, IMPORT_RESOURCES
 from app.models.enums import (
     AuditEventType,
     AuditOutcome,
@@ -35,6 +35,10 @@ from app.schemas.auth import AuditEventOut
 from app.services.csv_import import PROBLEM_MESSAGES
 
 ImportResource = enum.StrEnum("ImportResource", {r.upper(): r for r in IMPORT_RESOURCES})  # type: ignore[misc]
+# Task 10: an upload (and a dataset filter) may also name the PII-review target, which is never imported.
+DatasetResource = enum.StrEnum("DatasetResource", {r.upper(): r for r in DATASET_RESOURCES})  # type: ignore[misc]
+# An upload may also ask for the target to be detected from the file's header row ("auto").
+UploadResource = enum.StrEnum("UploadResource", {r.upper(): r for r in (*DATASET_RESOURCES, "auto")})  # type: ignore[misc]
 Identifier = Annotated[str, StringConstraints(pattern=IDENTIFIER_PATTERN, max_length=64)]
 MAX_ID = 2**63 - 1
 Id = Annotated[int, Field(ge=1, le=MAX_ID)]
@@ -63,13 +67,13 @@ def _utc_naive(value: datetime | None) -> datetime | None:
 class DatasetQuery(_Page):
     q: str | None = Field(None, min_length=1, max_length=100, description="substring of the display name or file name")
     status: DatasetStatus | None = None
-    resource: ImportResource | None = None
+    resource: DatasetResource | None = None
     pii_scan_status: PiiScanStatus | None = None
 
 
 class PiiFindingQuery(_Page):
     limit: int = Field(50, ge=1, le=200)
-    resource: ImportResource | None = None
+    resource: DatasetResource | None = None
     dataset_id: Id | None = None
     category: str | None = Field(None, max_length=32, pattern=r"^[a-z_]+$")
     requires_review: bool | None = None
@@ -101,9 +105,11 @@ class PiiFindingPage(BaseModel):
 
 
 class UploadQuery(_Strict):
-    resource: ImportResource
+    resource: UploadResource
     display_name: str = Field(min_length=1, max_length=100)
-    filename: str | None = Field(None, max_length=120, pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,115}\.[Cc][Ss][Vv]$")
+    filename: str | None = Field(
+        None, max_length=120, pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,114}\.([Cc][Ss][Vv]|[Xx][Ll][Ss][Xx])$"
+    )
 
     @field_validator("display_name")
     @classmethod
@@ -215,11 +221,21 @@ class ImportResourceOut(BaseModel):
     columns: list[ImportColumnOut]
 
 
+class SourceFormatOut(BaseModel):
+    """Task 10: an imported source dataset a file may be stored as (never imported into its table)."""
+
+    resource: str
+    table: str
+    label: str
+    columns: list[str]
+
+
 class ImportFormatOut(BaseModel):
     max_upload_bytes: int
     max_rows: int
     media_types: list[str]
     resources: list[ImportResourceOut]
+    sources: list[SourceFormatOut] = Field(default_factory=list)
 
 
 # ======================================================================== policies

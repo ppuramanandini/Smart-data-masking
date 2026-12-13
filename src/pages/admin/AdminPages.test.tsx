@@ -14,6 +14,9 @@ const path = () => screen.getByTestId('path').textContent
 const csvFile = (text: string, name = 'customers.csv') => new File([text], name, { type: 'text/csv' })
 const GOOD = 'customer_ref,email\r\nCUS-1,a@b.test\r\nCUS-2,c@d.test\r\n'
 const BAD = 'customer_ref,segment\r\nCUS-1,retail\r\nCUS-2,BAD\r\n'
+const okBox = (text: RegExp) => screen.getByText(text).closest('.ok-box') as HTMLElement
+const findOkBox = async (text: RegExp) => (await screen.findByText(text)).closest('.ok-box') as HTMLElement
+const B1 ='customer_id,emailid,mob_no,city\r\nC1,a@b.test,9876543210,Pune\r\nC2,c@d.test,9876543211,Agra\r\n'
 
 const rule = (id: number, patch: Partial<PolicyRule> = {}): PolicyRule => ({
   id, role: 'support', resource: 'customers', field: 'email', operation: 'read', effect: 'allow', strategy: 'email', reveal_first: 1,
@@ -88,16 +91,18 @@ describe('Datasets', () => {
     const { fake } = renderApp('/datasets', 'admin', { routes: fa.route })
     expect(await screen.findByText(/No datasets uploaded yet/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /Upload CSV/ }))
-    await userEvent.upload(screen.getByLabelText('CSV file'), csvFile(GOOD))
+    expect(screen.getByLabelText('Dataset')).toHaveValue('auto') // Task 10: the server detects the dataset by default
+    await userEvent.upload(screen.getByLabelText('CSV or Excel file'), csvFile(GOOD))
     expect(screen.getByLabelText('Display name')).toHaveValue('customers') // name prefilled from the file name
     await userEvent.click(screen.getByRole('button', { name: /Upload and validate/ }))
-    expect(await screen.findByText(/Dataset #1 validated: 2 rows/)).toBeInTheDocument()
-    expect(screen.getByText(/Nothing has been imported yet/)).toBeInTheDocument()
+    expect(await screen.findByText(/Dataset #1 stored successfully/)).toBeInTheDocument()
+    expect(okBox(/Dataset #1 stored successfully/)).toHaveTextContent('Dataset #1 stored successfully as customers: 2 rows, 9 columns, PII scan completed.')
+    expect(screen.getByText(/It is not in the customers table yet/)).toBeInTheDocument()
     const post = fake.state.calls.find((c) => c.method === 'POST' && c.path === '/api/v1/admin/datasets')!
     expect(post.headers['Content-Type']).toBe('text/csv')
     expect(post.headers['X-CSRF-Token']).toBe(fake.state.csrf)
     expect(post.credentials).toBe('include')
-    expect(fa.state.requests.find((r) => r.method === 'POST')!.query).toContain('resource=customers')
+    expect(fa.state.requests.find((r) => r.method === 'POST')!.query).toContain('resource=auto')
     // The drawer for the new dataset opens: PII summary, masked preview, import with confirmation.
     const drawer = await screen.findByRole('dialog', { name: 'customers' })
     expect(within(drawer).getByText('PII scan summary')).toBeInTheDocument()
@@ -113,28 +118,102 @@ describe('Datasets', () => {
     const fa = fakeAdmin()
     renderApp('/datasets', 'admin', { routes: fa.route })
     await userEvent.click(await screen.findByRole('button', { name: /Upload CSV/ }))
-    await userEvent.upload(screen.getByLabelText('CSV file'), csvFile(BAD, 'bad.csv'))
+    await userEvent.upload(screen.getByLabelText('CSV or Excel file'), csvFile(BAD, 'bad.csv'))
     await userEvent.click(screen.getByRole('button', { name: /Upload and validate/ }))
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Rejected: the file was registered as dataset #1 but nothing was staged.')
     expect(alert).toHaveTextContent('Row 2, column segment: The value is not one of the allowed values')
     expect(screen.getByText(/Fix the listed rows or columns/)).toBeInTheDocument()
-    expect(screen.queryByText(/validated:/)).toBeNull()
+    expect(screen.queryByText(/stored successfully/)).toBeNull()
     expect(await screen.findByText('rejected', { selector: '.badge' })).toBeInTheDocument() // list refreshed
   })
 
-  it('a duplicate upload points at the existing dataset', async () => {
+  it('a duplicate upload says the file is already stored and opens the existing dataset', async () => {
     const fa = fakeAdmin()
     renderApp('/datasets', 'admin', { routes: fa.route })
     await userEvent.click(await screen.findByRole('button', { name: /Upload CSV/ }))
-    await userEvent.upload(screen.getByLabelText('CSV file'), csvFile(GOOD))
+    await userEvent.upload(screen.getByLabelText('CSV or Excel file'), csvFile(GOOD))
     await userEvent.click(screen.getByRole('button', { name: /Upload and validate/ }))
-    await screen.findByText(/Dataset #1 validated/)
+    await screen.findByText(/Dataset #1 stored successfully/)
     await screen.findByRole('dialog') // the new dataset's drawer opened; close it and send the same file again
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await userEvent.click(screen.getByRole('button', { name: /Upload and validate/ }))
     expect(await screen.findByText(/These rows were already uploaded for this table \(dataset #1\)/)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull() // already stored: not an error
+    expect(fa.state.datasets).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Open dataset #1' }))
+    expect(await screen.findByRole('dialog', { name: 'customers' })).toBeInTheDocument()
+  })
+
+  it('a B1 file is detected as its imported dataset and stored successfully, without an import step (Task 10)', async () => {
+    const fa = fakeAdmin()
+    renderApp('/datasets', 'admin', { routes: fa.route })
+    await userEvent.click(await screen.findByRole('button', { name: /Upload CSV/ }))
+    await userEvent.upload(screen.getByLabelText('CSV or Excel file'), csvFile(B1))
+    expect(screen.getByText(/stores it as the matching dataset/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /Upload and validate/ }))
+    const ok = await findOkBox(/Dataset #1 stored successfully/)
+    expect(ok).toHaveTextContent('Dataset #1 stored successfully as Customers (imported dataset): 2 rows, 4 columns, PII scan completed.')
+    expect(ok).toHaveTextContent('the imported table itself is not changed')
+    expect(screen.getByText('Stored')).toBeInTheDocument()
+    expect(fa.state.requests.filter((r) => r.method === 'POST').map((r) => r.query).pop()).toContain('resource=auto')
+    const drawer = await screen.findByRole('dialog', { name: 'customers' })
+    expect(within(drawer).getByText(/Stored successfully. The file was validated against the columns of this imported dataset/)).toBeInTheDocument()
+    expect(within(drawer).getByText(/Customers \(imported dataset\) · stored only/)).toBeInTheDocument()
+    expect(await within(drawer).findAllByText('••••••')).toHaveLength(4)
+    expect(within(drawer).queryByRole('button', { name: /Import into table/ })).toBeNull()
+    expect(within(drawer).getByRole('button', { name: /Discard/ })).toBeInTheDocument()
+    expect(fa.state.datasets[0]).toMatchObject({ resource: 'src_customers', status: 'validated', columns: ['customer_id', 'emailid', 'mob_no', 'city'] })
+    await userEvent.keyboard('{Escape}')
+    expect(await screen.findByText('Customers (imported dataset)', { selector: 'td' })).toBeInTheDocument() // list label
+  })
+
+  it('a file sent to a table it does not match names the columns and offers detection or the PII review (Task 10)', async () => {
+    const fa = fakeAdmin()
+    renderApp('/datasets', 'admin', { routes: fa.route })
+    await userEvent.click(await screen.findByRole('button', { name: /Upload CSV/ }))
+    await userEvent.selectOptions(screen.getByLabelText('Dataset'), 'customers')
+    expect(screen.getByText(/Columns accepted for/)).toBeInTheDocument()
+    await userEvent.upload(screen.getByLabelText('CSV or Excel file'), csvFile(B1))
+    await userEvent.click(screen.getByRole('button', { name: /Upload and validate/ }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('column customer_id: This column does not exist in the target table.')
+    expect(screen.getByText(/The file's columns do not match/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /Use Any other file – PII review/ }))
+    expect(screen.getByLabelText('Dataset')).toHaveValue('pii_review')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText(/every column and row is kept as written/)).toBeInTheDocument()
+    expect(screen.queryByText(/Columns accepted for/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /Upload and validate/ }))
+    expect(await findOkBox(/Dataset #2 stored successfully/)).toHaveTextContent('Dataset #2 stored successfully as PII review (any file): 2 rows, 4 columns')
+    expect(screen.getByText(/Every column was kept and staged for PII review/)).toBeInTheDocument()
+    expect(fa.state.requests.filter((r) => r.method === 'POST').map((r) => r.query).pop()).toContain('resource=pii_review')
+    const drawer = await screen.findByRole('dialog', { name: 'customers' })
+    expect(within(drawer).getByText(/Validated and scanned for PII review/)).toBeInTheDocument()
+    expect(within(drawer).getByText('PII review only (no target table)')).toBeInTheDocument()
+    expect(within(drawer).getByText(/every value masked by the server/)).toBeInTheDocument()
+    expect(within(drawer).queryByRole('button', { name: /Import into table/ })).toBeNull()
+    await userEvent.keyboard('{Escape}')
+    await userEvent.selectOptions(screen.getByLabelText('Dataset'), 'customers')
+    await userEvent.click(screen.getByRole('button', { name: /Upload and validate/ }))
+    await screen.findByRole('alert')
+    await userEvent.click(screen.getByRole('button', { name: 'Detect automatically' }))
+    expect(screen.getByLabelText('Dataset')).toHaveValue('auto')
+  })
+
+  it('an Excel workbook is sent as .xlsx and stored like a CSV (Task 10)', async () => {
+    const fa = fakeAdmin()
+    const { fake } = renderApp('/datasets', 'admin', { routes: fa.route })
+    await userEvent.click(await screen.findByRole('button', { name: /Upload CSV/ }))
+    expect(screen.getByLabelText('CSV or Excel file')).toHaveAttribute('accept', expect.stringContaining('.xlsx'))
+    await userEvent.upload(screen.getByLabelText('CSV or Excel file'), new File([B1], 'customers.xlsx', { type: '' }))
+    expect(screen.getByLabelText('Display name')).toHaveValue('customers')
+    await userEvent.click(screen.getByRole('button', { name: /Upload and validate/ }))
+    expect(await screen.findByText(/Dataset #1 stored successfully/)).toBeInTheDocument()
+    const post = fake.state.calls.find((c) => c.method === 'POST' && c.path === '/api/v1/admin/datasets')!
+    expect(post.headers['Content-Type']).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    expect(fa.state.requests.find((r) => r.method === 'POST')!.query).toContain('filename=customers.xlsx')
   })
 
   it('search and filters are sent to the server', async () => {
@@ -365,5 +444,43 @@ describe('Task 07: Data Viewer and role comparison', () => {
     expect(within(row('segment')).getAllByText('denied · no rule')).toHaveLength(2) // admin, support
     await userEvent.click(within(row('email')).getByText('inactive'))
     expect(screen.getByRole('dialog', { name: 'Edit rule #5' })).toBeInTheDocument()
+  })
+})
+
+describe('Task 09: imported source datasets in the Data Viewer', () => {
+  const col = (column: string, allowed: boolean, extra: Record<string, unknown> = {}) => ({
+    column, field: column.toLowerCase(), classified: true, allowed, strategy: allowed ? 'none' : null, sensitivity: null, kind: 'code',
+    explanation: allowed ? 'Shown in full.' : 'No policy rule covers this field for your role, so it is denied (default deny).', primary_key: column === 'CARD_REF', ...extra,
+  })
+  const COLS = [col('CARD_REF', true), col('CARD_NO', true, { strategy: 'account', sensitivity: 'high' }), col('NAME_ON_CARD', false, { sensitivity: 'high' }),
+    { ...col('SECRET_EXTRA', false), classified: false, explanation: 'Not classified in the privacy catalog, so it is denied.' }]
+  const route = (fa: ReturnType<typeof fakeAdmin>): FakeRoute => async (req) => {
+    const p = req.url.pathname
+    const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200 })
+    if (p === '/api/v1/source-datasets') return json([{ name: 'cards', label: 'Cards', resource: 'src_cards', primary_key: ['CARD_REF'], columns: COLS, visible_columns: 2 }])
+    if (p === '/api/v1/source-datasets/cards/records') return json({ dataset: 'cards', label: 'Cards', resource: 'src_cards', primary_key: ['CARD_REF'], columns: COLS,
+      strategies: { card_ref: 'none', card_no: 'account' }, items: [{ card_ref: 'CRD0001', card_no: '••••••••••••0001' }], limit: 25, offset: 0, has_more: true, total: 6000 })
+    if (p === '/api/v1/source-datasets/cards/records/CRD0001') return json({ dataset: 'cards', label: 'Cards', key: 'CRD0001', columns: COLS,
+      strategies: { card_ref: 'none', card_no: 'account' }, item: { card_ref: 'CRD0001', card_no: '••••••••••••0001' } })
+    if (p === '/api/v1/customers') return json({ items: [], fields: {}, limit: 25, offset: 0, has_more: false })
+    return fa.route(req)
+  }
+
+  it('lists the imported datasets, shows real column names, masking, hidden columns and a record', async () => {
+    const fa = fakeAdmin()
+    renderApp('/data', 'admin', { routes: route(fa) })
+    const select = await screen.findByLabelText('Dataset')
+    await waitFor(() => expect(within(select).getByRole('option', { name: 'Cards (cards)' })).toBeInTheDocument())
+    await userEvent.selectOptions(select, 'src:cards')
+    const table = await screen.findByRole('table', { name: 'Cards source records' })
+    expect(within(table).getByRole('columnheader', { name: /CARD_NO/ })).toHaveTextContent('account')
+    expect(within(table).queryByRole('columnheader', { name: /NAME_ON_CARD/ })).toBeNull()
+    expect(within(table).getByText('CRD0001')).toBeInTheDocument()
+    expect(screen.getByText(/6,000 record\(s\) in/)).toBeInTheDocument()
+    expect(screen.getByText(/2 column\(s\) not returned to you/)).toBeInTheDocument()
+    await userEvent.click(within(table).getByRole('button', { name: 'Open record CRD0001' }))
+    const drawer = await screen.findByRole('dialog', { name: 'cards · CRD0001' })
+    expect(within(drawer).getByText('SECRET_EXTRA')).toBeInTheDocument()
+    expect(within(drawer).getByText(/Not classified in the privacy catalog/)).toBeInTheDocument()
   })
 })

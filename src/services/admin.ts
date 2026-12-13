@@ -85,7 +85,13 @@ export interface ImportFormat {
   max_rows: number
   media_types: string[]
   resources: { resource: string; columns: ImportColumn[] }[]
+  /** Task 10: the imported source datasets a file may be stored as (never imported into their tables). */
+  sources: { resource: string; table: string; label: string; columns: string[] }[]
 }
+
+export const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+const isXlsx = (file: Blob, filename?: string) =>
+  file.type === XLSX_TYPE || /\.xlsx$/i.test(filename ?? (file instanceof File ? file.name : ''))
 
 export interface PiiFindingRow extends PiiFinding {
   dataset_id: number
@@ -217,9 +223,10 @@ export const adminApi = {
   dataset: (id: number, signal?: AbortSignal) => api<Dataset>(`${A}/datasets/${id}`, { signal }),
   preview: (id: number, signal?: AbortSignal) => api<Preview>(`${A}/datasets/${id}/preview`, { signal }),
   importFormat: (signal?: AbortSignal) => api<ImportFormat>(`${A}/datasets/import-format`, { signal }),
+  /** `resource`: a target, or 'auto' (the server picks one from the header row). CSV is sent as text/csv, .xlsx as a workbook. */
   upload: (resource: string, displayName: string, file: Blob, filename?: string) =>
     api<{ dataset: Dataset; preview: Preview }>(`${A}/datasets`, {
-      method: 'POST', raw: file, contentType: 'text/csv', query: { resource, display_name: displayName, filename },
+      method: 'POST', raw: file, contentType: isXlsx(file, filename) ? XLSX_TYPE : 'text/csv', query: { resource, display_name: displayName, filename },
     }),
   importDataset: (id: number) => api<{ dataset: Dataset; replayed: boolean }>(`${A}/datasets/${id}/import`, { method: 'POST' }),
   discardDataset: (id: number) => api<Dataset>(`${A}/datasets/${id}/discard`, { method: 'POST' }),

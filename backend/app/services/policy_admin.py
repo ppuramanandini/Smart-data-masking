@@ -38,6 +38,7 @@ from app.models.enums import AuditEventType, AuditOutcome, MaskingStrategy, Poli
 from app.models.privacy import PrivacyPolicyRule
 from app.privacy import Principal
 from app.privacy.catalog import CATALOG
+from app.privacy.source_catalog import BY_RESOURCE, SCOPED_ROLES
 from app.privacy.detection import DEFAULT_DETECTOR
 from app.privacy.errors import PolicyValidationError
 from app.privacy.policy import parse_rule
@@ -74,6 +75,9 @@ def role_reaches(role: str, resource: str) -> bool:
         code = RoleCode(role)
     except ValueError:
         return False
+    source = BY_RESOURCE.get(resource)  # Task 09: imported source datasets (existing gates, fixed record scopes)
+    if source is not None:
+        return source.gate in permissions_for(code) and code in SCOPED_ROLES
     return spec is not None and spec.read_permission in permissions_for(code) and code in spec.scopes
 
 

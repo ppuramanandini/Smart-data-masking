@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from app.api.routes.admin_datasets import _media_type_ok
+from app.api.routes.admin_datasets import _media
 from app.auth.dependencies import require_csrf
 from app.auth.permissions import Permission, permissions_for
 from app.main import create_app
@@ -94,16 +94,20 @@ def test_validation_errors_do_not_contain_the_submitted_password():
     assert secret not in str(exc.value) and "correct horse" not in str(exc.value)
 
 
-@pytest.mark.parametrize("name", ["../../etc/passwd.csv", "data.xlsx", "a" * 130 + ".csv", "C:\\x.csv", ".hidden.csv"])
-def test_upload_filename_must_be_a_plain_csv_basename(name):
+@pytest.mark.parametrize("name", ["../../etc/passwd.csv", "data.xls", "data.xlsm", "a" * 130 + ".csv", "C:\\x.csv", ".hidden.csv"])
+def test_upload_filename_must_be_a_plain_csv_or_xlsx_basename(name):
     with pytest.raises(ValidationError):
         UploadQuery.model_validate({"resource": "customers", "display_name": "Q4", "filename": name})
+    for ok in ("data.csv", "Customers (B1).CSV", "book.xlsx"):  # Task 10: Excel workbooks too
+        assert UploadQuery.model_validate({"resource": "customers", "display_name": "Q4", "filename": ok}).filename == ok
 
 
 def test_upload_target_must_be_an_allowlisted_table():
-    for resource in ("users", "auth_sessions", "privacy_policy_rules", "datasets", "customers2"):
+    for resource in ("users", "auth_sessions", "privacy_policy_rules", "datasets", "customers2", "src_users", "legacy_20261030_171628_customers"):
         with pytest.raises(ValidationError):
             UploadQuery.model_validate({"resource": resource, "display_name": "x"})
+    for resource in ("auto", "pii_review", "src_customers", "src_loan_applications"):  # Task 10 targets
+        assert UploadQuery.model_validate({"resource": resource, "display_name": "x"}).resource == resource
     with pytest.raises(ValidationError):
         UploadQuery.model_validate({"resource": "customers", "display_name": "bad\u202ename"})
 
@@ -119,13 +123,18 @@ def test_audit_query_date_range_is_validated_and_normalised_to_utc():
     assert q.since == datetime(2026, 10, 1, 0, 0, 0)
 
 
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
 @pytest.mark.parametrize(
-    ("header", "ok"),
-    [("text/csv", True), ("text/csv; charset=utf-8", True), ("application/csv", True), ('text/csv; charset="UTF-8"', True),
-     ("text/csv; charset=latin-1", False), ("application/json", False), ("multipart/form-data; boundary=x", False), ("", False)],
+    ("header", "media"),
+    [("text/csv", "csv"), ("text/csv; charset=utf-8", "csv"), ("application/csv", "csv"), ('text/csv; charset="UTF-8"', "csv"),
+     (XLSX, "xlsx"), (XLSX.upper(), "xlsx"),  # Task 10: Excel workbooks
+     ("text/csv; charset=latin-1", None), ("application/json", None), ("multipart/form-data; boundary=x", None), ("", None),
+     ("application/vnd.ms-excel", None), ("application/vnd.ms-excel.sheet.macroEnabled.12", None)],
 )  # fmt: skip
-def test_upload_media_type(header, ok):
-    assert _media_type_ok(header) is ok
+def test_upload_media_type(header, media):
+    assert _media(header) == media
 
 
 # ======================================================================== policy validation

@@ -1,6 +1,6 @@
 # NISHJAY — Project Status
 
-_Last updated: 2026-10-30 · Task 08 (Fraud Investigator workspace), on top of Task 07 (integrated BFSI demo, policy configuration, cross-role validation), Task 06 (Data Analyst workspace + Support theme alignment), Task 05 (Customer Support Agent workspace), Task 04 / Stage B Prompt 2 (Admin dashboard integration) and Prompt 1 (Admin backend foundation), Task 03 (privacy protection services), Task 02 (privacy engine) and Task 01C (authentication & authorization)_
+_Last updated: 2026-10-30 · Tasks 09–10 (Data Viewer source datasets, dataset upload fixes), on top of Task 08 (Fraud Investigator workspace), Task 07 (integrated BFSI demo, policy configuration, cross-role validation), Task 06 (Data Analyst workspace + Support theme alignment), Task 05 (Customer Support Agent workspace), Task 04 / Stage B Prompt 2 (Admin dashboard integration) and Prompt 1 (Admin backend foundation), Task 03 (privacy protection services), Task 02 (privacy engine) and Task 01C (authentication & authorization)_
 
 | Part | State |
 |---|---|
@@ -17,6 +17,42 @@ _Last updated: 2026-10-30 · Task 08 (Fraud Investigator workspace), on top of T
 > Authentication decides *who* the caller is. Dataset permissions decide *which endpoints* they may call, and the
 > record scope decides *which rows*. The privacy engine decides *which fields, in what form*. The masking shown in the
 > non-admin workspaces is still a browser-side display of bundled synthetic records (see S-4).
+
+---
+
+## 0. Tasks 09–10 — Data Viewer source datasets and dataset upload fixes
+
+Based on `4e1e3d8` (Task 08). Details: `backend/README.md`, section *Imported source datasets and relocated tables*.
+
+| Area | State |
+|---|---|
+| Cause of the 503s (Task 09) | On `nishjay_dev`, `import_saffron_dataset.py` renamed the application's `customers`, `accounts`, `transactions` and `support_tickets` to `legacy_20261030_171628_*`, and created the nine B1 tables (129,260 rows) under the original names. The ORM then queried columns that no longer existed: "Unknown column" → `OperationalError` → 503. |
+| Fix (Task 09) | `APP_TABLE_OVERRIDES` (configuration; nothing is renamed, deleted or modified) points those four models at the preserved `legacy_*` tables. It is refused on `*_test` databases. |
+| Data Viewer (Task 09) | `/api/v1/source-datasets` serves the nine B1 tables as privacy resources `src_<table>`, read through `PrivacyEngine.protect_query` (default deny, masking, audit). Columns and primary keys are discovered from MySQL. The Admin Data Viewer groups *Application datasets* and *Imported source datasets*. |
+| Policies | Administrator rules come from `python -m app.demo source-policies --actor-email <admin> --yes` (120 admin-only read rules, personal data masked); the operator runs it, it was not run by Claude. No rule was granted to Support, Analyst or any other role. |
+| Admin Overview (Task 10) | The 500 (`KeyError 'src_branches'`, a Task 09 regression) is fixed: business-table metrics skip the `src_*` source datasets. |
+| Rejected headers (Task 10) | Every header problem is listed by exact column name. For B1 `customers.csv` against `customers` that is 19 unknown and 7 missing required columns. A header that looks like data is still reported only by position (`#n`). Spellings of the same name are accepted (case, spaces, `-` for `_`); nothing else is mapped. |
+| PII review target (Task 10) | `pii_review` (*Any other file – PII review* in the UI) accepts any well-formed CSV or workbook. Every column is kept as written and every row is staged. Cells are validated with the same safety rules, the pattern detector scans every value and the preview masks every value. It has no target table: import is refused with 409 `not_importable`, so it can only be discarded. A rejection caused by mismatched columns offers this target. |
+| Upload targets and Excel (Task 10) | The Datasets page defaults to **Detect automatically**: the server picks the target from the header row (a business table, one of the nine imported B1 datasets, else the PII review). Imported-dataset targets (`src_<table>`) are validated against exactly that dataset's columns, scanned with its classification, and stored in the registry. The imported table is never written (409 `not_importable`). `.xlsx` files are accepted (first visible worksheet, safe standard-library reader); legacy `.xls`, macros and encrypted workbooks are refused with a reason. On success the page says *Dataset #N stored successfully as …*; a re-upload of the same rows says it is already stored. |
+| Migration | **0010** and **0011**, both additive (they widen `ck_datasets_resource_allowed`), each with a guarded downgrade. |
+| Development DB | Backed up (`backups/nishjay_dev_rev0009_20261030_221950.sql`; dump complete, 45/45 tables). Migrated 0009 → 0010; every row count is unchanged. `alembic check` reports only the drift created by the B1 import (renamed tables, the B1 tables, foreign keys that followed the renames), nothing from 0010. Datasets #1–#9 are rejected uploads with nothing staged, so there was nothing to clean up. Before 0011: backed up again (`backups/nishjay_dev_rev0010_20261031_012924.sql`, 45/45 tables), migrated 0010 → 0011, row counts unchanged. The operator applied the 120 administrator source-dataset rules (307 rules in total). |
+
+**Tests (2026-10-31, after Excel and the source-dataset targets):** T10D_PLACEHOLDER
+
+**Tests (2026-10-30, PII review only):**
+
+- **Backend:** `pytest --require-mysql` gave 1352 passed, 0 failed (38 min).
+  - New: `tests/mysql/test_mysql_source_data.py`, the header-name and review tests in `tests/test_csv_import.py`, and two upload tests in `tests/mysql/test_mysql_admin_datasets.py`.
+  - The migration-head tests were updated intentionally for 0010.
+- **Frontend:** Vitest 173/173 with `--maxWorkers=4 --minWorkers=1`; `tsc` is clean and `vite build` is OK.
+- **Live e2e:** 29/29. The new admin step 12 sends a B1-style file to `customers` (rejected by exact column names), then to `pii_review` (validated and scanned, import refused, discarded).
+
+**Limitations:**
+
+- Upload limits still apply (default 2 MiB and 5,000 rows; at most 20 MiB and 50,000 rows through `DATASET_MAX_UPLOAD_BYTES` / `DATASET_MAX_ROWS`). The B1 `cards` (6,000 rows), `accounts` (8,000) and `kyc_records` (5,400) files need a higher row limit. `transactions` (100,000 rows, 16.3 MB) is over the maximum and must be split.
+- The review scan is pattern-based: names, dates of birth and addresses in unclassified columns are not detected, which is why the preview masks every value.
+- A header-less file whose first row contains no detectable identifier would have that row used as column labels.
+- On a database with relocated tables, review any future migration that touches the four relocated table names before running it.
 
 ---
 

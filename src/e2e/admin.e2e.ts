@@ -96,7 +96,7 @@ run('Admin dashboard against the real backend and MySQL test database', () => {
   it('2. overview metrics come from the database and health is ok', async () => {
     const o = await adminApi.overview()
     expect(o.health.status).toBe('ok')
-    expect(o.health.checks.schema).toMatchObject({ status: 'ok', revision: '0009' })
+    expect(o.health.checks.schema).toMatchObject({ status: 'ok', revision: '0011' })
     expect(o.users.total).toBeGreaterThanOrEqual(4)
     expect(o.users.active).toBe(o.users.total - 1) // the deactivated e2e account
     expect(o.unavailable.map((u) => u.metric)).toContain('security_incidents')
@@ -209,6 +209,62 @@ run('Admin dashboard against the real backend and MySQL test database', () => {
     expect(await rows('customers')).toBe(before)
     const ds = await adminApi.dataset(err.details.refId!)
     expect(ds).toMatchObject({ status: 'rejected', validation_status: 'failed' })
+  })
+
+  it('12 (Task 10). a mismatched file is rejected by exact column names; as a PII review it is validated, scanned and never imported', async () => {
+    use(admin)
+    const before = await rows('customers')
+    const b1 = csv(
+      'customer_id,cust_nm,mob_no,emailid,city',
+      `B1-${RUN}-1,Kavya Nair,9876543210,kavya.${RUN}@example.test,Pune`,
+      `B1-${RUN}-2,Rohan Das,9876543211,rohan.${RUN}@example.test,Agra`,
+    )
+    const err = await fails(adminApi.upload('customers', `E2E B1 ${RUN}`, b1, 'b1.csv'))
+    expect(err).toMatchObject({ status: 422, code: 'validation_failed' })
+    const named = err.details.errors!.map((e) => [e.column, e.code])
+    for (const c of ['customer_id', 'cust_nm', 'mob_no', 'emailid', 'city']) expect(named).toContainEqual([c, 'unknown_column'])
+    expect(named).toContainEqual(['full_name', 'missing_required_column'])
+    const up = await adminApi.upload('pii_review', `E2E B1 review ${RUN}`, b1, 'b1.csv')
+    expect(up.dataset).toMatchObject({ resource: 'pii_review', status: 'validated', pii_scan_status: 'completed', row_count: 2, column_count: 5 })
+    expect(up.dataset.columns).toEqual(['customer_id', 'cust_nm', 'mob_no', 'emailid', 'city'])
+    expect(up.dataset.pii_findings.map((f) => [f.column, f.category])).toEqual(expect.arrayContaining([['emailid', 'email'], ['mob_no', 'phone']]))
+    expect(JSON.stringify(up.preview)).not.toMatch(/Kavya|kavya\.|9876543210|Pune/) // every value masked
+    const refused = await fails(adminApi.importDataset(up.dataset.id))
+    expect(refused).toMatchObject({ status: 409, code: 'not_importable' })
+    expect(await rows('customers')).toBe(before)
+    expect((await adminApi.discardDataset(up.dataset.id)).status).toBe('discarded')
+  })
+
+  it('13 (Task 10). "Detect automatically" stores a B1 customers file as the imported dataset; it is never imported', async () => {
+    use(admin)
+    const before = await rows('customers')
+    const header = 'customer_id,cust_nm,gender,dob_dt,mob_no,emailid,addr_line1,addr_line2,city,state,pincode,pita_nm,alt_mob,occupation,segment,risk_cat,home_branch,customer_since,preferred_lang,last_login_ts'
+    const line = (i: number) => `CIF-${RUN}-${i},Meera Pillai,F,1991-04-02,+91-98450 0000${i},meera${i}.${RUN}@example.test,"12 MG Road, Flat 3",,Kochi,Kerala,682001,Raman Pillai,,Teacher,Salaried,LOW,BR0101,2019-06-01,ml,2026-10-30 09:15:00`
+    const up = await adminApi.upload('auto', `E2E B1 auto ${RUN}`, csv(header, line(1), line(2), line(3)), 'customers.csv')
+    expect(up.dataset).toMatchObject({ resource: 'src_customers', status: 'validated', validation_status: 'passed', pii_scan_status: 'completed', row_count: 3, column_count: 20 })
+    expect(up.dataset.pii_findings.map((f) => [f.column, f.category])).toEqual(expect.arrayContaining([['emailid', 'email'], ['mob_no', 'phone']]))
+    expect(JSON.stringify(up.preview)).not.toMatch(/Meera|meera\d|98450|MG Road|Raman/) // personal data masked
+    expect(up.preview.rows[0]).toMatchObject({ segment: 'Salaried', state: 'Kerala' }) // not personal data
+    expect(await fails(adminApi.importDataset(up.dataset.id))).toMatchObject({ status: 409, code: 'not_importable' })
+    expect(await rows('customers')).toBe(before)
+    const listed = await adminApi.datasets({ resource: 'src_customers', limit: 5 })
+    expect(listed.items.map((d) => d.id)).toContain(up.dataset.id)
+    const format = await adminApi.importFormat()
+    expect(format.sources.map((s) => s.resource)).toEqual(expect.arrayContaining(['src_customers', 'src_cards', 'src_transactions']))
+  })
+
+  // The operator's own B1 files (not in the repository): E2E_B1_DIR=<folder with customers.csv and customers.xlsx>.
+  const B1_DIR = ENV.E2E_B1_DIR ?? ''
+  ;(B1_DIR ? it : it.skip)('14 (Task 10). the real B1 customers.csv and an Excel-saved customers.xlsx upload successfully', async () => {
+    use(admin)
+    const fs = (await import(/* @vite-ignore */ 'node:' + 'fs')) as { readFileSync: (p: string) => Uint8Array<ArrayBuffer> }
+    for (const [name, type] of [['customers.csv', 'text/csv'], ['customers.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']]) {
+      const file = new Blob([fs.readFileSync(`${B1_DIR}/${name}`)], { type })
+      const up = await adminApi.upload('auto', `E2E real ${name} ${RUN}`, file, name)
+      expect(up.dataset).toMatchObject({ resource: 'src_customers', status: 'validated', pii_scan_status: 'completed', row_count: 5000, column_count: 20, error_count: 0 })
+      expect(up.preview.rows.every((r) => r.cust_nm === '••••••' && r.mob_no === '••••••')).toBe(true)
+      expect((await adminApi.discardDataset(up.dataset.id)).status).toBe('discarded')
+    }
   })
 
   async function firstCustomerId(): Promise<number> {

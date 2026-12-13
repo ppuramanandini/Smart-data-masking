@@ -42,10 +42,16 @@ const CATALOG = {
   ],
 }
 
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
 const FORMAT = {
   max_upload_bytes: 2_097_152,
   max_rows: 5000,
-  media_types: ['text/csv', 'application/csv'],
+  media_types: ['text/csv', 'application/csv', XLSX],
+  sources: [
+    { resource: 'src_customers', table: 'customers', label: 'Customers', columns: ['customer_id', 'emailid', 'mob_no', 'city'] },
+    { resource: 'src_cards', table: 'cards', label: 'Cards', columns: ['card_ref', 'card_no'] },
+  ],
   resources: [
     { resource: 'customers', columns: [{ name: 'customer_ref', type: 'str', required: true, max_length: 20, choices: [], references: null, unique: true, sensitivity: null, allowed_roles: [] }] },
     { resource: 'support_tickets', columns: [{ name: 'assigned_to_user_id', type: 'int', required: false, max_length: null, choices: [], references: 'users', unique: false, sensitivity: null, allowed_roles: ['support'] }] },
@@ -155,20 +161,42 @@ export function fakeAdmin(seed: Partial<Pick<FakeAdminState, 'datasets' | 'rules
       if (term) ds = ds.filter((d) => d.display_name.toLowerCase().includes(term) || (d.original_filename ?? '').toLowerCase().includes(term))
       if (q.get('status')) ds = ds.filter((d) => d.status === q.get('status'))
       if (q.get('pii_scan_status')) ds = ds.filter((d) => d.pii_scan_status === q.get('pii_scan_status'))
+      if (q.get('resource')) ds = ds.filter((d) => d.resource === q.get('resource'))
       return json(200, page(ds, q, 20))
     }
     if (method === 'POST' && path === '/datasets') {
-      if (!['text/csv', 'application/csv'].includes(String(headers['Content-Type']))) return err(415, 'unsupported_media_type', 'Upload the file as text/csv (UTF-8).')
+      if (!['text/csv', 'application/csv', XLSX].includes(String(headers['Content-Type']))) return err(415, 'unsupported_media_type', 'Upload the file as CSV (UTF-8) or as an Excel workbook (.xlsx).')
       const text = await readText(rawBody)
+      // Task 10: "auto" is resolved from the header row like the server does (B1 layout -> imported dataset).
+      const asked = String(q.get('resource'))
+      const resolved = asked !== 'auto' ? asked : text.startsWith('customer_id') ? 'src_customers' : text.startsWith('customer_ref') ? 'customers' : 'pii_review'
       const rows = text.trim().split(/\r?\n/).length - 1
-      const dup = state.datasets.find((d) => ['validated', 'imported', 'import_failed'].includes(d.status) && contents.get(d.id) === text)
+      const dup = state.datasets.find((d) => ['validated', 'imported', 'import_failed'].includes(d.status) && d.resource === resolved && contents.get(d.id) === text)
       if (dup) {
         audit('dataset_uploaded', 'failure', { reason: 'duplicate_upload' })
         return err(409, 'duplicate_upload', 'This file was already uploaded for this table. Use the existing dataset or discard it first.', { ref_id: dup.id })
       }
       const id = state.datasets.length + 1
-      const base = { display_name: String(q.get('display_name')), resource: String(q.get('resource')), original_filename: q.get('filename'), row_count: rows }
-      if (text.includes('BAD')) {
+      const base = { display_name: String(q.get('display_name')), resource: resolved, original_filename: q.get('filename'), row_count: rows }
+      if ((base.resource === 'pii_review' || base.resource.startsWith('src_')) && !text.includes('BAD')) {
+        // Task 10: kept as written (every header column), PII-scanned, previewed masked, stored only (never imported).
+        const columns = text.split(/\r?\n/)[0].split(',').map((c) => c.trim())
+        const d = dataset(id, { ...base, columns, column_count: columns.length, pii_findings: [{ column: columns[1] ?? columns[0], category: 'email', match_type: 'pattern', sensitivity: null, rows_affected: rows, occurrences: rows, requires_review: false }] })
+        state.datasets.push(d)
+        contents.set(id, text)
+        audit('dataset_uploaded', 'success', { reason: 'validated', record_id: String(id), resource: d.resource })
+        return json(201, { dataset: d, preview: { columns, rows: [Object.fromEntries(columns.map((c) => [c, '••••••']))] } })
+      }
+      if (text.includes('BAD') || (base.resource === 'customers' && text.startsWith('customer_id'))) {
+        if (!text.includes('BAD')) {
+          const errors = [
+            { row: null, column: 'customer_id', code: 'unknown_column', message: 'This column does not exist in the target table.' },
+            { row: null, column: 'full_name', code: 'missing_required_column', message: 'A required column of the target table is missing.' },
+          ]
+          state.datasets.push(dataset(id, { ...base, status: 'rejected', validation_status: 'failed', error_count: 2, errors, pii_scan_status: 'not_run', pii_scanned_at: null }))
+          audit('dataset_uploaded', 'failure', { reason: 'validation_failed', record_id: String(id) })
+          return err(422, 'validation_failed', 'The file was rejected and nothing was staged. Fix the listed problems and upload it again.', { ref_id: id, error_count: 2, errors })
+        }
         const errors = [{ row: 2, column: 'segment', code: 'invalid_choice', message: 'The value is not one of the allowed values for this column.' }]
         state.datasets.push(dataset(id, { ...base, status: 'rejected', validation_status: 'failed', error_count: 1, errors, pii_scan_status: 'not_run', pii_scanned_at: null }))
         audit('dataset_uploaded', 'failure', { reason: 'validation_failed', record_id: String(id) })
@@ -187,11 +215,13 @@ export function fakeAdmin(seed: Partial<Pick<FakeAdminState, 'datasets' | 'rules
       if (method === 'GET' && !action) return json(200, d)
       if (method === 'GET' && action === 'preview') {
         if (!['validated', 'import_failed'].includes(d.status)) return err(409, 'invalid_state', 'The dataset is not in a state that allows this action.')
+        if (d.resource === 'pii_review' || d.resource.startsWith('src_')) return json(200, { columns: d.columns, rows: [Object.fromEntries(d.columns.map((c) => [c, '••••••']))] })
         return json(200, { columns: d.columns, rows: [{ customer_ref: 'CUS-1', email: '••••••' }] })
       }
       if (method === 'POST' && action === 'import') {
         if (d.status === 'imported') return json(200, { dataset: d, replayed: true })
         if (!['validated', 'import_failed'].includes(d.status)) return err(409, 'invalid_state', 'The dataset is not in a state that allows this action.', { ref_id: d.id })
+        if (d.resource === 'pii_review' || d.resource.startsWith('src_')) return err(409, 'not_importable', 'This dataset is stored for review only.', { ref_id: d.id })
         Object.assign(d, { status: 'imported', imported_rows: d.row_count, imported_at: now, imported_by_user_id: 1, import_attempts: d.import_attempts + 1 })
         audit('dataset_imported', 'success', { reason: `imported:${d.row_count}`, record_id: String(d.id), resource: d.resource })
         return json(200, { dataset: d, replayed: false })

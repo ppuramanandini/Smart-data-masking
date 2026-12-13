@@ -117,6 +117,10 @@ class Settings(BaseSettings):
     knowledge_embedding_provider: Literal["hashing-bm25"] = "hashing-bm25"
     knowledge_embedding_dim: int = Field(default=1 << 18, ge=1 << 10, le=1 << 24)
 
+    # --- Relocated application tables (see app/db/relocation.py). Empty = the models' own names. ---
+    # Format: customers=legacy_YYYYMMDD_HHMMSS_customers,accounts=...  Refused for *_test databases.
+    app_table_overrides: Annotated[dict[str, str], NoDecode] = Field(default_factory=dict)
+
     @field_validator("database_url", "test_database_url", "groq_api_key", mode="before")
     @classmethod
     def _blank_is_none(cls, v: object) -> object:
@@ -130,6 +134,26 @@ class Settings(BaseSettings):
         if v is not None:
             parse_mysql_url(v.get_secret_value(), field=info.field_name.upper())
         return v
+
+    @field_validator("app_table_overrides", mode="before")
+    @classmethod
+    def _parse_overrides(cls, v: object) -> object:
+        if isinstance(v, str):
+            out: dict[str, str] = {}
+            for part in (p.strip() for p in v.split(",") if p.strip()):
+                if "=" not in part:
+                    raise ValueError("APP_TABLE_OVERRIDES must be name=target pairs separated by commas")
+                key, target = (s.strip() for s in part.split("=", 1))
+                out[key] = target
+            return out
+        return v
+
+    @field_validator("app_table_overrides")
+    @classmethod
+    def _check_overrides(cls, v: dict[str, str]) -> dict[str, str]:
+        from app.db.relocation import validate  # local: relocation imports the models
+
+        return validate(v)
 
     @field_validator("cors_origins", mode="before")
     @classmethod

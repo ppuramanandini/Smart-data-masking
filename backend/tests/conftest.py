@@ -38,9 +38,9 @@ _TABLES_0009 = _TABLES_0008 | {"fraud_cases", "fraud_case_events", "investigatio
 # Tables that exist when ``alembic_version`` records each revision (None = base, no tables).
 REVISION_TABLES: dict[str | None, frozenset[str]] = {
     None: frozenset(), "0001": _TABLES_0001, "0002": _TABLES_0002, "0003": _TABLES_0003, "0004": _TABLES_0003,
-    "0005": _TABLES_0005, "0006": _TABLES_0006, "0007": _TABLES_0007, "0008": _TABLES_0008, "0009": _TABLES_0009,
+    "0005": _TABLES_0005, "0006": _TABLES_0006, "0007": _TABLES_0007, "0008": _TABLES_0008, "0009": _TABLES_0009, "0010": _TABLES_0009, "0011": _TABLES_0009,  # 0010/0011: CHECK only
 }  # fmt: skip
-HEAD_REVISION = "0009"
+HEAD_REVISION = "0011"
 KNOWN_TABLES = {"alembic_version"} | _TABLES_0009
 
 _mysql_skipped: list[str] = []

@@ -1,8 +1,10 @@
 """/api/v1/admin/datasets: CSV upload, PII scan summary, preview, import and discard (Administrator only).
 
 Upload contract (no multipart): ``POST /api/v1/admin/datasets?resource=<table>&display_name=<name>
-[&filename=<name>.csv]`` with the raw file as the body and ``Content-Type: text/csv`` (``charset=utf-8``
-or no charset). The body is refused before it is read when ``Content-Length`` exceeds the limit, and
+[&filename=<name>.csv|.xlsx]`` with the raw file as the body and ``Content-Type: text/csv`` (``charset=utf-8``
+or no charset) or, since Task 10, the Excel workbook type (first visible worksheet; see ``app.services.xlsx_import``).
+``resource=auto`` picks the target from the header row (a business table, an imported source dataset, else the
+PII review). The body is refused before it is read when ``Content-Length`` exceeds the limit, and
 reading stops as soon as the limit is passed when it is not declared (413). See
 ``app.services.datasets`` for the two-phase workflow, retry and duplicate rules.
 
@@ -25,6 +27,7 @@ from app.core.errors import ApiError
 from app.models.enums import DatasetStatus
 from app.privacy import Principal
 from app.privacy.catalog import field_spec
+from app.privacy.source_catalog import SOURCE_TABLES, field_of
 from app.schemas.admin import (
     MAX_ID,
     DatasetOut,
@@ -38,15 +41,18 @@ from app.schemas.admin import (
     PiiFindingQuery,
     PiiFindingRowOut,
     PreviewOut,
+    SourceFormatOut,
     UploadOut,
     UploadQuery,
 )
 from app.services.admin_errors import AdminError
 from app.services.csv_import import IMPORT_SPECS
 from app.services.datasets import DatasetService, ImportFailed
+from app.services.xlsx_import import XLSX_MEDIA_TYPE
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin: datasets"])
 CSV_MEDIA_TYPES = ("text/csv", "application/csv")
+MEDIA = {**dict.fromkeys(CSV_MEDIA_TYPES, "csv"), XLSX_MEDIA_TYPE: "xlsx"}
 DatasetId = Annotated[int, Path(ge=1, le=MAX_ID)]
 MANAGE = Permission.DATASETS_MANAGE
 ERRORS = {
@@ -55,18 +61,20 @@ ERRORS = {
     404: {"description": "No such dataset"},
     409: {"description": "Duplicate upload, or the dataset's status does not allow the action"},
     413: {"description": "File larger than DATASET_MAX_UPLOAD_BYTES"},
-    415: {"description": "Not text/csv (UTF-8)"},
+    415: {"description": "Not text/csv (UTF-8) or an Excel .xlsx workbook"},
     422: {"description": "Validation or import failed (row, column and code only; never cell values)"},
     503: {"description": "Database unavailable; nothing was changed"},
 }
 
 
-def _media_type_ok(header: str) -> bool:
+def _media(header: str) -> str | None:
+    """``csv`` / ``xlsx`` for an accepted Content-Type, else None."""
     parts = [p.strip().lower() for p in header.split(";")]
-    if parts[0] not in CSV_MEDIA_TYPES:
-        return False
+    media = MEDIA.get(parts[0])
+    if media != "csv":
+        return media
     params = dict(p.split("=", 1) for p in parts[1:] if "=" in p)
-    return params.get("charset", "utf-8").strip('"') in ("utf-8", "utf8")
+    return media if params.get("charset", "utf-8").strip('"') in ("utf-8", "utf8") else None
 
 
 async def _read_capped(request: Request, limit: int) -> bytes | None:
@@ -99,14 +107,21 @@ def import_format(
                 sensitivity=fs.sensitivity.value if fs is not None and fs.sensitivity is not None else None,
             ))  # fmt: skip
         resources.append(ImportResourceOut(resource=name, columns=cols))
+    sources = [
+        SourceFormatOut(resource=t.resource, table=t.name, label=t.label, columns=[field_of(c) for c in t.columns])
+        for t in SOURCE_TABLES.values()
+    ]
     return ImportFormatOut(
-        max_upload_bytes=service.max_bytes, max_rows=service.max_rows, media_types=list(CSV_MEDIA_TYPES), resources=resources
-    )
+        max_upload_bytes=service.max_bytes, max_rows=service.max_rows, media_types=list(MEDIA), resources=resources,
+        sources=sources,
+    )  # fmt: skip
 
 
 @router.post(
     "/datasets", response_model=UploadOut, status_code=status.HTTP_201_CREATED, responses=ERRORS,
-    openapi_extra={"requestBody": {"required": True, "content": {"text/csv": {"schema": {"type": "string", "format": "binary"}}}}},
+    openapi_extra={"requestBody": {"required": True, "content": {
+        m: {"schema": {"type": "string", "format": "binary"}} for m in ("text/csv", XLSX_MEDIA_TYPE)
+    }}},
 )  # fmt: skip
 async def upload_dataset(
     request: Request,
@@ -115,18 +130,21 @@ async def upload_dataset(
     _csrf: SessionContext = Depends(require_csrf),
     service: DatasetService = Depends(get_datasets),
 ) -> UploadOut:
-    """Validate, scan and register a CSV for ``resource``. Nothing reaches the target table until
-    ``POST /datasets/{id}/import``."""
+    """Validate, scan and register a CSV or Excel file for ``resource``. Nothing reaches a business table until
+    ``POST /datasets/{id}/import``; PII-review and source-dataset uploads are never imported."""
     actor = Principal.from_session(ctx)
-    if not _media_type_ok(request.headers.get("content-type", "")):
+    media = _media(request.headers.get("content-type", ""))
+    if media is None:
         await run_in_threadpool(service.audit_refused_upload, actor, q.resource.value, "unsupported_media_type", request)
-        raise ApiError(415, "unsupported_media_type", "Upload the file as text/csv (UTF-8).")
+        raise ApiError(415, "unsupported_media_type", "Upload the file as CSV (UTF-8) or as an Excel workbook (.xlsx).")
     data = await _read_capped(request, service.max_bytes)
     if data is None:
         await run_in_threadpool(service.audit_refused_upload, actor, q.resource.value, "too_large", request)
         raise ApiError(413, "file_too_large", f"The file is larger than the limit of {service.max_bytes} bytes.")
     try:
-        result = await run_in_threadpool(service.upload, actor, q.resource.value, q.display_name, q.filename, data, request)
+        result = await run_in_threadpool(
+            lambda: service.upload(actor, q.resource.value, q.display_name, q.filename, data, request, media=media)
+        )
     except AdminError as exc:
         raise admin_api_error(exc) from None
     finally:

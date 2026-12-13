@@ -130,7 +130,7 @@ def apply(engine: Engine, settings: Settings, audit: AuditWriter, *, actor_email
                 conn.execute(insert(table), todo)
                 audit.record_in(
                     conn, AuditEventType.DATASET_IMPORTED, AuditOutcome.SUCCESS, actor_user_id=actor.id, actor_role="admin",
-                    resource=table.name, operation="seed", reason=f"demo_seed:{len(todo)}",
+                    resource=table.key, operation="seed", reason=f"demo_seed:{len(todo)}",
                 )  # fmt: skip
             inserted[key] = len(todo)
     return inserted

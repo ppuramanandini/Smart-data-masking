@@ -43,3 +43,9 @@ schema_preview.sql
 .DS_Store
 Thumbs.db
 desktop.ini
+# Generated database and backups
+backend/chroma_db/
+backups/
+
+# Large dataset archives
+*.zip

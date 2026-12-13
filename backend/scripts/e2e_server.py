@@ -86,7 +86,7 @@ def serve() -> int:
     # DATABASE_URL -> the test database for this process only. TEST_DATABASE_URL is blanked so the settings
     # cross-check (the two must differ) passes; APP_ENV=test lets the e2e test verify which server it reached.
     # Task 08: the in-process investigation worker runs here too (tests under pytest drive it explicitly instead).
-    env = dict(os.environ, DATABASE_URL=_test_url(), TEST_DATABASE_URL="", APP_ENV="test", INVESTIGATION_WORKER="embedded", INVESTIGATION_POLL_SECONDS="0.5")
+    env = dict(os.environ, DATABASE_URL=_test_url(), TEST_DATABASE_URL="", APP_ENV="test", APP_TABLE_OVERRIDES="", INVESTIGATION_WORKER="embedded", INVESTIGATION_POLL_SECONDS="0.5")
     cmd = [sys.executable, "-m", "uvicorn", "app.main:create_app", "--factory", "--host", "127.0.0.1", "--port", str(port), "--reload"]
     print("starting:", " ".join(cmd[1:]), "(DATABASE_URL -> the *_test database, APP_ENV=test)", flush=True)
     return subprocess.call(cmd, cwd=BACKEND, env=env)

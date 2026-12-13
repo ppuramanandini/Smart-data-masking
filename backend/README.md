@@ -690,6 +690,49 @@ safeguards), [`../docs/KNOWLEDGE_BASE_RAG.md`](../docs/KNOWLEDGE_BASE_RAG.md) (i
   now checked against the referenced table); temporary access to `accounts` / `fraud_alerts` failed with a server error (the
   request service lacked those tables).
 
+## Imported source datasets and relocated tables (Task 09)
+
+- **Cause of the 503s on `nishjay_dev`:** `import_saffron_dataset.py` renamed the application's `customers`, `accounts`,
+  `transactions` and `support_tickets` to `legacy_20261030_171628_*` (their foreign keys followed) and created the nine source
+  tables under those names, so the ORM queried columns that no longer existed ("Unknown column" -> `OperationalError` -> 503).
+- **Fix (configuration, nothing renamed):** `APP_TABLE_OVERRIDES=customers=legacy_…_customers,…` (`app/db/relocation.py`) points
+  those four models at the preserved tables. Only these four, only `legacy_<stamp>_<name>` targets, refused for `*_test`
+  databases. Logical names (privacy resources, policies, audit) are unchanged.
+- **Source datasets:** `/api/v1/source-datasets` (list), `/{dataset}/records?limit&offset`, `/{dataset}/records/{key}` — one
+  service for the nine allowlisted tables (`app/services/source_data.py`): columns and primary keys discovered from MySQL, privacy
+  resources `src_<table>` classified in `app/privacy/source_catalog.py`, reads through `PrivacyEngine.protect_query`
+  (default deny, masking, audit). Gates reuse existing dataset permissions; Support has no record scope for these tables.
+- **Administrator rules:** `python -m app.demo source-policies --actor-email … [--yes]` creates 120 admin-only read rules
+  (personal data masked). No rule for any other role is created.
+- **Dataset upload (Task 10):** a rejected header now lists EVERY problem by exact column name (unknown headers, duplicates,
+  missing required columns); a header that does not look like an identifier or contains detected personal data is still
+  reported only by position (`#n`). Spellings of the same name are accepted (case, spaces, `-` for `_`); nothing else is mapped.
+  The Admin Overview skips the `src_*` source datasets (they are not application tables).
+- **PII review target (Task 10, migration 0010):** `resource=pii_review` ("Any CSV – PII review" in the UI) accepts ANY
+  well-formed CSV. Every column is kept under its own header label and every row is staged; cells are validated as text with
+  the same safety rules (UTF-8, structure, control/bidi characters, formula prefixes, size and row limits); the pattern
+  detector scans every value (counts only); the preview masks every value. A review dataset has no target table: the import
+  endpoint refuses it with 409 `not_importable`, so it can only be discarded. Header cells that look like data (an email,
+  phone, card…) are rejected so a header-less file never stores personal data as column labels. Migration 0010 only widens
+  `ck_datasets_resource_allowed`; its downgrade refuses while `pii_review` datasets exist (`-x allow_data_loss=true` deletes
+  them first). Upload limits still apply (`DATASET_MAX_UPLOAD_BYTES` ≤ 20 MiB, `DATASET_MAX_ROWS` ≤ 50,000).
+- **Imported source datasets as upload targets (Task 10, migration 0011):** `resource=src_<table>` stores a file in the
+  layout of one of the nine B1 datasets. The header must name exactly that dataset's columns (`app.privacy.source_catalog`;
+  unknown, duplicate and missing columns are reported by name), cells are validated as text with the same safety rules,
+  and the PII scan and masked preview use the dataset's column classification. The rows stay in the dataset registry; the
+  imported table is read-only, so import is refused (409 `not_importable`). Migration 0011 only widens
+  `ck_datasets_resource_allowed`; its downgrade refuses while `src_*` datasets exist.
+- **Detect automatically:** `resource=auto` chooses the target from the header row. A business table qualifies when the
+  header holds only its columns and all required ones; a source dataset when it names exactly its columns; otherwise the
+  file goes to `pii_review`. The UI uses this by default.
+- **Excel uploads:** `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` (`.xlsx`). The
+  first visible worksheet is converted to CSV text by `app/services/xlsx_import.py` (standard library only), then checked
+  like a CSV. That module reads the ZIP within bounds (member count, sizes, compression ratio), rejects DTDs and entities,
+  never evaluates formulas (it uses the cached values), and refuses macros, ActiveX, legacy `.xls` and encrypted
+  workbooks with a reason. Dates become ISO 8601; numbers are written without float noise or exponents.
+- **Caution:** Alembic migrations name tables literally. On a database with relocated tables, review any future migration that
+  touches `customers` / `accounts` / `transactions` / `support_tickets` before running it (it would reach the imported table).
+
 ## Layout
 
 ```

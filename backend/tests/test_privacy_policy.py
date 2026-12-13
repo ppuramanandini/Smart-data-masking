@@ -21,17 +21,34 @@ def rule(**over):  # noqa: ANN003, ANN201
 # ------------------------------------------------------------------ catalog
 
 
+APP_RESOURCES = {r: f for r, f in CATALOG.items() if not r.startswith("src_")}  # Task 09: src_* are not ORM models
+
+
 def test_catalog_matches_the_models():
-    for resource, fields in CATALOG.items():
+    for resource, fields in APP_RESOURCES.items():
         table = Base.metadata.tables[resource]
         assert set(fields) == {c.name for c in table.c} - {"created_at", "updated_at"}, resource
 
 
 def test_every_classified_column_of_a_business_table_is_in_the_catalog():
-    for resource in CATALOG:
+    for resource in APP_RESOURCES:
         for col in Base.metadata.tables[resource].c:
             if "pii" in col.info:
                 assert CATALOG[resource][col.name].sensitivity == Sensitivity(col.info["pii"])
+
+
+def test_source_datasets_are_classified_and_never_shadow_application_resources():
+    from app.privacy.source_catalog import SOURCE_TABLES, field_of
+
+    assert {r for r in CATALOG if r.startswith("src_")} == {f"src_{t}" for t in SOURCE_TABLES}
+    # same table names as some application resources (customers, accounts, ...), kept apart by the src_ namespace
+    assert all(not r.startswith("src_") and r in Base.metadata.tables for r in APP_RESOURCES)
+    for name, table in SOURCE_TABLES.items():
+        assert set(CATALOG[f"src_{name}"]) == {field_of(c) for c in table.columns}
+    sensitive = {("customers", "cust_nm"), ("customers", "mob_no"), ("kyc_records", "aadhaar_no"), ("kyc_records", "pan_no"),
+                 ("international_customers", "ssn"), ("cards", "card_no"), ("accounts", "account_no")}  # fmt: skip
+    for table, field in sensitive:
+        assert CATALOG[f"src_{table}"][field].sensitivity == Sensitivity.HIGH, (table, field)
 
 
 def test_staff_and_security_tables_are_not_resources():

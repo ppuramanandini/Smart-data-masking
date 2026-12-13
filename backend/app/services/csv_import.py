@@ -13,15 +13,18 @@ key) plus ``_LIMITS``, which mirrors the tables' CHECK constraints. A unit test 
 Validation output
 -----------------
 ``Problem(row, column, code)``: the 1-based data row (header excluded; None for file-level problems), a
-column NAME from the allowlist (or ``#<position>`` for an unrecognised header) and a code from
-``PROBLEM_MESSAGES``. Never a cell value, so problems can be stored, logged and shown safely. The first
+column NAME from the allowlist, an unrecognised header's exact name when it looks like an identifier and holds no
+detected personal data (otherwise ``#<position>``: a header-less file's first row is data), and a code from
+``PROBLEM_MESSAGES``. Every header problem is reported at once (unknown, duplicate, missing required columns).
+Header names match case-insensitively, ignoring surrounding spaces, with spaces/hyphens read as underscores. Never a cell value, so problems can be stored, logged and shown safely. The first
 ``MAX_REPORTED_PROBLEMS`` are kept; ``total`` counts all of them.
 
 Accepted input
 --------------
 UTF-8 (optional BOM), comma-separated, double-quote quoting (RFC 4180 / Excel "CSV UTF-8"), one header
 row, at most ``max_rows`` data rows and ``MAX_COLUMNS`` columns. Rows whose cells are all empty are
-skipped. Cells are NFC-normalised. NUL bytes (binary files such as .xlsx), other encodings, control,
+skipped. Cells are NFC-normalised. (Excel .xlsx uploads are first turned into this CSV form by
+``app.services.xlsx_import``.) NUL bytes (binary files), other encodings, control,
 invisible-format (zero-width, BOM) and bidirectional-override characters, line breaks outside free-text
 columns, and text starting with ``=`` or ``@`` or with ``+``/``-`` followed by anything but a phone- or
 number-like value (spreadsheet formula injection) are rejected. Datetimes are ISO 8601; values without an offset are taken as UTC.
@@ -46,9 +49,12 @@ from sqlalchemy import BigInteger, Boolean, DateTime, Enum, Integer, Numeric, Sm
 from app.db.base import Sensitivity
 from app.models.banking import CrmNote, Customer, KycDocument, Loan, SupportTicket, Transaction
 from app.models.bfsi import Account, FraudAlert
+from app.models.datasets import REVIEW_RESOURCE, SOURCE_RESOURCES
 from app.models.enums import MaskingStrategy
 from app.privacy.catalog import FieldKind, field_spec
-from app.privacy.detection import scan_record
+from app.privacy.detection import DEFAULT_DETECTOR, scan_record
+from app.privacy.errors import MaskingError
+from app.privacy.source_catalog import BY_RESOURCE, SOURCE_TABLES, field_of
 from app.privacy.strategies import FULL_MASK, apply_strategy
 
 MAX_COLUMNS = 64
@@ -74,6 +80,13 @@ PROBLEM_MESSAGES: dict[str, str] = {
     "too_many_columns": f"The file has more than {MAX_COLUMNS} columns.",
     "empty_column_name": "A header cell is empty.",
     "unknown_column": "This column does not exist in the target table.",
+    "invalid_column_name": "The column name is longer than 64 characters or contains control characters.",
+    "header_contains_data": "The header row looks like data (it holds an email, phone, card or similar identifier). Add a header row.",
+    "legacy_xls": "This is an old binary Excel file (.xls) or an encrypted workbook. Save it as Excel Workbook (.xlsx) or CSV UTF-8.",
+    "invalid_xlsx": "The file is not a readable Excel workbook (.xlsx). Save it as Excel Workbook (.xlsx) or CSV UTF-8.",
+    "xlsx_active_content": "Macro-enabled workbooks and ActiveX controls are not accepted. Save it as .xlsx without macros or as CSV.",
+    "xlsx_too_large": "The workbook is too large when unpacked.",
+    "unsafe_xml": "The workbook contains XML that is not allowed (a DTD or entity declarations).",
     "duplicate_column": "This column appears more than once in the header.",
     "missing_required_column": "A required column of the target table is missing.",
     "no_data_rows": "The file has a header but no data rows.",
@@ -115,9 +128,10 @@ class Problem:
 class CsvRejected(Exception):
     """A file-level problem: nothing in the file can be trusted (encoding, structure, header)."""
 
-    def __init__(self, code: str, column: str | None = None) -> None:
+    def __init__(self, code: str, column: str | None = None, *, more: Sequence[Problem] = ()) -> None:
         super().__init__(code)
         self.problem = Problem(None, column, code)
+        self.problems = [self.problem, *more]  # every header problem found, not only the first
 
 
 class CellError(ValueError):
@@ -392,24 +406,45 @@ def decode(data: bytes) -> str:
     return text
 
 
+_SAFE_HEADER = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
+
+
+def _header_label(cell: str, position: int) -> str:
+    """How an unrecognised header is reported: its exact name when it looks like a column identifier and the detector
+    finds no personal data in it; otherwise only its position (a header-less file's first row is DATA, never echoed)."""
+    name = cell.strip()
+    if _SAFE_HEADER.fullmatch(name) and not DEFAULT_DETECTOR.detect(name):
+        return name
+    return f"#{position}"
+
+
+def _norm(cell: str) -> str:
+    return re.sub(r"[\s-]+", "_", cell.strip().lower())
+
+
 def _header(spec: ImportSpec, cells: Sequence[str]) -> list[str]:
     if not cells or all(not c.strip() for c in cells):
         raise CsvRejected("missing_header")
     if len(cells) > MAX_COLUMNS:
         raise CsvRejected("too_many_columns")
     names: list[str] = []
+    problems: list[Problem] = []
     for i, cell in enumerate(cells, start=1):
-        name = cell.strip().lower()
+        # Compatible spellings of the SAME name are accepted (case, surrounding spaces, spaces/hyphens for underscores);
+        # nothing else is mapped: a header that is not a target column is reported, never guessed or dropped.
+        name = _norm(cell)
         if not name:
-            raise CsvRejected("empty_column_name", f"#{i}")
-        if name not in spec.columns:  # never echo an unrecognised header: it may itself be data
-            raise CsvRejected("unknown_column", f"#{i}")
-        if name in names:
-            raise CsvRejected("duplicate_column", name)
-        names.append(name)
-    for required in spec.required:
-        if required not in names:
-            raise CsvRejected("missing_required_column", required)
+            problems.append(Problem(None, f"#{i}", "empty_column_name"))
+        elif name not in spec.columns:
+            problems.append(Problem(None, _header_label(cell, i), "unknown_column"))
+        elif name in names:
+            problems.append(Problem(None, name, "duplicate_column"))
+        else:
+            names.append(name)
+    problems += [Problem(None, required, "missing_required_column") for required in spec.required if required not in names]
+    if problems:
+        first = problems[0]
+        raise CsvRejected(first.code, first.column, more=problems[1:])
     return names
 
 
@@ -516,3 +551,187 @@ def preview(resource: str, columns: Sequence[str], rows: Iterable[Mapping[str, s
         if len(out) >= PREVIEW_ROWS:
             break
     return out
+
+
+# ---------------------------------------------------------------------------------------- PII review (Task 10)
+#
+# Target ``pii_review``: ANY well-formed CSV. The header defines the columns (kept as written; nothing is mapped, renamed
+# or dropped) and every cell is validated as text with the same safety rules as the business tables (encoding, structure,
+# control and bidirectional characters, spreadsheet-formula injection, size). The rows are staged for review and scanned
+# for personal data by the pattern detector; they can never be imported into an application table.
+
+REVIEW_TEXT = ColumnSpec(name="", kind="text", required=False, multiline=True)
+
+
+def _review_header(cells: Sequence[str]) -> list[str]:
+    if not cells or all(not c.strip() for c in cells):
+        raise CsvRejected("missing_header")
+    if len(cells) > MAX_COLUMNS:
+        raise CsvRejected("too_many_columns")
+    names: list[str] = []
+    seen: set[str] = set()
+    problems: list[Problem] = []
+    for i, cell in enumerate(cells, start=1):
+        label = unicodedata.normalize("NFC", cell).strip()
+        if not label:
+            problems.append(Problem(None, f"#{i}", "empty_column_name"))
+        elif len(label) > 64 or any(unicodedata.category(ch)[0] == "C" or ch in _BIDI for ch in label):
+            problems.append(Problem(None, f"#{i}", "invalid_column_name"))
+        elif DEFAULT_DETECTOR.detect(label):  # a header-less file: its first row is data, never stored as a label
+            problems.append(Problem(None, f"#{i}", "header_contains_data"))
+        elif label.casefold() in seen:
+            problems.append(Problem(None, _header_label(label, i), "duplicate_column"))
+        else:
+            seen.add(label.casefold())
+            names.append(label)
+    if problems:
+        raise CsvRejected(problems[0].code, problems[0].column, more=problems[1:])
+    return names
+
+
+def parse_review_csv(data: bytes, *, max_rows: int) -> ParsedCsv:
+    """Validate any well-formed CSV for PII review: every column kept, every cell checked as text."""
+    return _parse_text(data, _review_header, max_rows=max_rows)
+
+
+def _parse_text(data: bytes, header: Any, *, max_rows: int) -> ParsedCsv:
+    """Every cell validated as (multi-line) text with the safety rules; ``header`` checks the header row."""
+    reader = csv.reader(io.StringIO(decode(data), newline=""), strict=True)
+    try:
+        columns = header(next(reader, []))
+        parsed = ParsedCsv(columns, [], 0)
+        for cells in reader:
+            if all(not c.strip() for c in cells):
+                continue
+            parsed.row_count += 1
+            row_no = parsed.row_count
+            if row_no > max_rows:
+                parsed.add(Problem(None, None, "too_many_rows"))
+                break
+            if len(cells) != len(columns):
+                parsed.add(Problem(row_no, None, "wrong_field_count"))
+                continue
+            row: dict[str, str | None] = {}
+            ok = True
+            for name, cell in zip(columns, cells, strict=True):
+                try:
+                    row[name] = canonical(convert(REVIEW_TEXT, cell))
+                except CellError as exc:
+                    parsed.add(Problem(row_no, name, exc.code))  # labels passed the header checks above
+                    ok = False
+            if ok:
+                parsed.rows.append((row_no, row))
+    except csv.Error:
+        raise CsvRejected("malformed_csv") from None
+    if parsed.row_count == 0:
+        raise CsvRejected("no_data_rows")
+    return parsed
+
+
+def scan_review_rows(rows: Iterable[Mapping[str, str | None]]) -> list[ColumnFinding]:
+    """Pattern-detector findings per (column, category, match type) over every cell; counts only, never values.
+    No column is classified for a review dataset, so names, dates of birth and addresses are NOT detected."""
+    acc: dict[tuple[str, str, str], list[Any]] = {}
+    for row in rows:
+        for column, value in row.items():
+            if not value:
+                continue
+            try:
+                found = DEFAULT_DETECTOR.detect(value)
+            except MaskingError:
+                entry = acc.setdefault((column, "unscannable", "pattern"), [None, 0, 0, True])
+                entry[1] += 1
+                entry[2] += 1
+                continue
+            per: dict[tuple[str, str], list[int | bool]] = {}
+            for f in found:
+                k = (f.category.value, f.match_type.value)
+                cur = per.setdefault(k, [0, False])
+                cur[0] += 1
+                cur[1] = cur[1] or f.requires_review
+            for (cat, mt), (n, review) in per.items():
+                entry = acc.setdefault((column, cat, mt), [None, 0, 0, False])
+                entry[1] += 1
+                entry[2] += n
+                entry[3] = entry[3] or review
+    return [
+        ColumnFinding(col, cat, mt, sens, rows_affected, occurrences, review)
+        for (col, cat, mt), (sens, rows_affected, occurrences, review) in sorted(acc.items())
+    ]
+
+
+def preview_review(columns: Sequence[str], rows: Iterable[Mapping[str, str | None]]) -> list[dict[str, Any]]:
+    """No column of a review dataset is classified, so the detector cannot be trusted to find every name or address:
+    every value of the preview is masked."""
+    out = []
+    for row in rows:
+        out.append({c: None if row.get(c) is None else FULL_MASK for c in columns})
+        if len(out) >= PREVIEW_ROWS:
+            break
+    return out
+
+
+# ---------------------------------------------------------------------------------------- imported source datasets (Task 10)
+#
+# Targets ``src_<table>``: a file in the layout of one of the nine imported source datasets (app.privacy.source_catalog).
+# The header must name exactly that dataset's columns (compatible spellings accepted as for the business tables; unknown,
+# duplicate and missing columns are reported by name); every cell is validated as text with the same safety rules; the
+# PII scan and the masked preview use the dataset's column classification. The rows are stored in the dataset registry
+# only: the imported source table itself is never written (it is read-only in NISHJAY).
+
+AUTO_RESOURCE = "auto"
+
+
+def _source_header(resource: str) -> Any:
+    fields = [field_of(c) for c in BY_RESOURCE[resource].columns]
+
+    def header(cells: Sequence[str]) -> list[str]:
+        if not cells or all(not c.strip() for c in cells):
+            raise CsvRejected("missing_header")
+        if len(cells) > MAX_COLUMNS:
+            raise CsvRejected("too_many_columns")
+        names: list[str] = []
+        problems: list[Problem] = []
+        for i, cell in enumerate(cells, start=1):
+            name = _norm(cell)
+            if not name:
+                problems.append(Problem(None, f"#{i}", "empty_column_name"))
+            elif name not in fields:
+                problems.append(Problem(None, _header_label(cell, i), "unknown_column"))
+            elif name in names:
+                problems.append(Problem(None, name, "duplicate_column"))
+            else:
+                names.append(name)
+        problems += [Problem(None, f, "missing_required_column") for f in fields if f not in names]
+        if problems:
+            raise CsvRejected(problems[0].code, problems[0].column, more=problems[1:])
+        return names
+
+    return header
+
+
+def parse_source_csv(data: bytes, resource: str, *, max_rows: int) -> ParsedCsv:
+    """Validate a file for an imported source dataset: exactly its columns, every cell checked as text."""
+    if resource not in SOURCE_RESOURCES:
+        raise ValueError(resource)
+    return _parse_text(data, _source_header(resource), max_rows=max_rows)
+
+
+def detect_resource(data: bytes) -> str:
+    """"Detect automatically": the target whose columns the header names. A business table when the header holds only
+    its columns and all required ones; an imported source dataset when it names exactly that dataset's columns;
+    otherwise the PII review (every column kept). Only the header row is read; validation happens afterwards."""
+    try:
+        cells = next(csv.reader(io.StringIO(decode(data), newline=""), strict=True), [])
+    except (CsvRejected, csv.Error):
+        return REVIEW_RESOURCE
+    names = {_norm(c) for c in cells}
+    if not cells or "" in names or len(names) != len(cells):
+        return REVIEW_RESOURCE
+    for resource, spec in IMPORT_SPECS.items():
+        if names <= set(spec.columns) and set(spec.required) <= names:
+            return resource
+    for table in SOURCE_TABLES.values():
+        if names == {field_of(c) for c in table.columns}:
+            return table.resource
+    return REVIEW_RESOURCE

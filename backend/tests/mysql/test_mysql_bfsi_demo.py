@@ -159,6 +159,7 @@ def test_cli_previews_and_refuses_without_yes(env, monkeypatch, capsys):
     monkeypatch.setenv("DATABASE_URL", env.settings.database_url.get_secret_value())
     monkeypatch.setenv("TEST_DATABASE_URL", "")
     monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("APP_TABLE_OVERRIDES", "")  # Task 09: a developer's .env may relocate tables for nishjay_dev only
     _, email = env.user(RoleCode.ADMIN)
     assert demo_main(["plan"]) == 0
     out = capsys.readouterr().out

@@ -43,11 +43,14 @@ DATA_PATHS = {
 # ---------------------------------------------------------------------------------------- invariants
 
 
+APP_CATALOG = sorted(r for r in CATALOG if not r.startswith("src_"))  # Task 09: src_* are served by SourceDataService
+
+
 def test_every_catalog_resource_has_a_spec_and_no_more():
-    assert set(RESOURCES) == set(CATALOG) == set(OUT_MODELS)
+    assert set(RESOURCES) == set(APP_CATALOG) == set(OUT_MODELS)
 
 
-@pytest.mark.parametrize("resource", sorted(CATALOG))
+@pytest.mark.parametrize("resource", APP_CATALOG)
 def test_response_schema_is_exactly_the_catalog_fields(resource):  # noqa: ANN001
     model = OUT_MODELS[resource]
     assert set(model.model_fields) == set(CATALOG[resource])

@@ -47,6 +47,7 @@ from app.privacy import Principal
 from app.services import csv_import as ci
 from app.services.admin_errors import AdminError, Conflict, NotFound
 from app.services.user_admin import like_escape
+from app.services.xlsx_import import xlsx_to_csv
 
 log = logging.getLogger("nishjay.datasets")
 
@@ -58,6 +59,25 @@ IMPORTABLE = (DatasetStatus.VALIDATED, DatasetStatus.IMPORT_FAILED)
 
 class DatasetNotFound(NotFound):
     detail = "Dataset not found."
+
+
+def _parse(resource: str, data: bytes, max_rows: int) -> ci.ParsedCsv:
+    spec = ci.IMPORT_SPECS.get(resource)
+    if spec is not None:
+        return ci.parse_csv(data, spec, max_rows=max_rows)
+    if resource == ci.REVIEW_RESOURCE:
+        return ci.parse_review_csv(data, max_rows=max_rows)
+    return ci.parse_source_csv(data, resource, max_rows=max_rows)
+
+
+class NotImportable(Conflict):
+    """Task 10: PII-review and imported-source-dataset uploads are stored in the registry only."""
+
+    code = "not_importable"
+    detail = (
+        "This dataset is stored for review only: PII-review files and files of the imported source datasets are never "
+        "written to a table. Discard it when it is no longer needed."
+    )
 
 
 class DuplicateUpload(Conflict):
@@ -130,19 +150,30 @@ class DatasetService:
 
     def upload(
         self, actor: Principal, resource: str, display_name: str, filename: str | None, data: bytes,
-        request: Request | None = None,
+        request: Request | None = None, *, media: str = "csv",
     ) -> UploadResult:  # fmt: skip
-        spec = ci.IMPORT_SPECS[resource]  # the route only passes allowlisted resources
+        """``resource``: an allowlisted target or ``auto`` (Task 10: chosen from the header row). ``media``: ``csv``, or
+        ``xlsx`` (the first visible worksheet is turned into CSV text first; the same checks follow)."""
         sha = hashlib.sha256(data).hexdigest()
+        size = len(data)
 
         parsed: ci.ParsedCsv | None = None
         problems: list[ci.Problem] = []
         total = 0
         key = ""
         try:
-            parsed = ci.parse_csv(data, spec, max_rows=self.max_rows)
+            text = xlsx_to_csv(data, max_rows=self.max_rows) if media == "xlsx" else data
+            if resource == ci.AUTO_RESOURCE:
+                resource = ci.detect_resource(text)
+            parsed = _parse(resource, text, self.max_rows)
         except ci.CsvRejected as exc:
-            problems, total = [exc.problem], 1
+            problems, total = exc.problems, len(exc.problems)  # every header problem, by exact name where safe
+        finally:
+            data = text = b""  # noqa: F841  (drop the file content as early as possible)
+        if resource == ci.AUTO_RESOURCE:  # the workbook could not be read, so nothing was detected
+            resource = ci.REVIEW_RESOURCE
+        review = resource == ci.REVIEW_RESOURCE  # any file, validated and PII-scanned for review only
+        spec = ci.IMPORT_SPECS.get(resource)  # None for the review and source-dataset targets (stored only)
         if parsed is not None:
             if parsed.valid:
                 # Same rows = same dataset, whatever the encoding details (BOM, line endings, column/row order).
@@ -151,17 +182,19 @@ class DatasetService:
                 if existing is not None:
                     self.audit_refused_upload(actor, resource, "duplicate_upload", request)
                     raise DuplicateUpload(ref_id=existing)
-                with self.engine.connect() as conn:
-                    db_problems = _database_problems(conn, spec, parsed.rows)
-                for p in db_problems:
-                    parsed.add(p)
+                if spec is not None:  # a review dataset references nothing and is never imported
+                    with self.engine.connect() as conn:
+                        db_problems = _database_problems(conn, spec, parsed.rows)
+                    for p in db_problems:
+                        parsed.add(p)
             problems, total = parsed.problems, parsed.total_problems
 
         findings: list[ci.ColumnFinding] = []
         scan_status = PiiScanStatus.NOT_RUN
         if parsed is not None and total == 0:
             try:
-                findings = ci.scan_rows(resource, (r for _, r in parsed.rows))
+                rows_iter = (r for _, r in parsed.rows)
+                findings = ci.scan_review_rows(rows_iter) if review else ci.scan_rows(resource, rows_iter)
                 scan_status = PiiScanStatus.COMPLETED
             except Exception as exc:  # noqa: BLE001 - a failed scan blocks the import, never the reverse
                 log.warning("PII scan failed for an upload to %s (%s)", resource, type(exc).__name__)
@@ -172,7 +205,7 @@ class DatasetService:
         now = self._clock.now()
         values = {
             "display_name": display_name, "resource": resource, "original_filename": filename,
-            "content_sha256": sha, "dedupe_key": key if ok else None, "size_bytes": len(data),
+            "content_sha256": sha, "dedupe_key": key if ok else None, "size_bytes": size,
             "row_count": parsed.row_count if parsed else 0, "column_count": len(parsed.columns) if parsed else 0,
             "columns": parsed.columns if parsed else None,
             "status": (DatasetStatus.VALIDATED if ok else DatasetStatus.REJECTED).value,
@@ -211,7 +244,8 @@ class DatasetService:
             self.audit_refused_upload(actor, resource, "duplicate_upload", request)
             raise DuplicateUpload(ref_id=existing) from None
         rows = (r for _, r in parsed.rows) if ok and parsed is not None else ()
-        return UploadResult(self.get(dataset_id), ci.preview(resource, parsed.columns if parsed else [], rows))
+        columns = parsed.columns if parsed else []
+        return UploadResult(self.get(dataset_id), ci.preview_review(columns, rows) if review else ci.preview(resource, columns, rows))
 
     def _active_with_key(self, key: str) -> int | None:
         t = Dataset.__table__.c
@@ -232,6 +266,8 @@ class DatasetService:
                     return self._get(conn, dataset_id), True
                 if ds.status not in {s.value for s in IMPORTABLE} or ds.pii_scan_status != PiiScanStatus.COMPLETED.value:
                     raise InvalidDatasetState(ref_id=dataset_id)
+                if ds.resource not in ci.IMPORT_SPECS:  # PII review / imported source dataset: stored only
+                    raise NotImportable(ref_id=dataset_id)
                 spec = ci.IMPORT_SPECS[ds.resource]
                 s = DatasetStagingRow.__table__.c
                 staged = conn.execute(select(s.row_number, s.payload).where(s.dataset_id == dataset_id).order_by(s.row_number)).all()
@@ -388,7 +424,9 @@ class DatasetService:
             rows = conn.execute(
                 select(s.payload).where(s.dataset_id == dataset_id).order_by(s.row_number).limit(ci.PREVIEW_ROWS)
             ).scalars().all()
-        return {"dataset_id": dataset_id, "columns": ds["columns"] or [], "rows": ci.preview(ds["resource"], ds["columns"] or [], rows)}
+        columns = ds["columns"] or []
+        masked = ci.preview_review(columns, rows) if ds["resource"] == ci.REVIEW_RESOURCE else ci.preview(ds["resource"], columns, rows)
+        return {"dataset_id": dataset_id, "columns": columns, "rows": masked}
 
     def counts(self) -> dict[str, int]:
         t = Dataset.__table__.c

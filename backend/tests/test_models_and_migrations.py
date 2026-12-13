@@ -86,7 +86,9 @@ def _cfg(buf: io.StringIO | None = None) -> Config:
 
 def test_single_linear_head():
     script = ScriptDirectory.from_config(_cfg())
-    assert script.get_heads() == ["0009"]
+    assert script.get_heads() == ["0011"]
+    assert script.get_revision("0011").down_revision == "0010"
+    assert script.get_revision("0010").down_revision == "0009"
     assert script.get_revision("0009").down_revision == "0008"
     assert script.get_revision("0008").down_revision == "0007"
     assert script.get_revision("0007").down_revision == "0006"
@@ -120,9 +122,10 @@ def test_offline_upgrade_renders_mysql_ddl(capsys):
     # type and temporary-access resource CHECKs once each.
     # Task 07 (0008) re-creates the temporary-access and dataset resource CHECKs once more.
     # Task 08 (0009) widens the audit event type and the notification category / link type CHECKs once more.
+    # Task 10 (0010) widens the dataset resource CHECK with the PII-review target, (0011) with the nine source datasets.
     recreated = {"ck_roles_code": 2, "ck_audit_events_event_type": 6, "ck_privacy_policy_rules_strategy": 2,
                  "ck_notifications_category": 3, "ck_notifications_link_type": 3, "ck_temporary_access_requests_resource_allowed": 3,
-                 "ck_datasets_resource_allowed": 2}
+                 "ck_datasets_resource_allowed": 4}
     final = [c for c in checks if c not in recreated]
     assert len(final) == len(set(final)) == 71 and all(checks.count(c) == n for c, n in recreated.items())
     assert "INSERT INTO alembic_version (version_num) VALUES ('0001')" in sql
@@ -138,6 +141,8 @@ def test_offline_upgrade_renders_mysql_ddl(capsys):
     assert "INSERT INTO accounts" not in sql and "INSERT INTO fraud_alerts" not in sql  # 0008 seeds nothing
     assert "UPDATE alembic_version SET version_num='0009'" in sql and "INSERT INTO fraud_cases" not in sql  # 0009 seeds nothing
     assert "'knowledge_document', 'knowledge_search')" in sql  # 0009: audit event types
+    assert "UPDATE alembic_version SET version_num='0010'" in sql and "'fraud_alerts', 'pii_review')" in sql  # 0010
+    assert "UPDATE alembic_version SET version_num='0011'" in sql and "'src_support_tickets', 'src_loan_applications')" in sql  # 0011
     assert "'data_export', 'visualization')" in sql and "INSERT INTO analyst_saved_queries" not in sql  # 0007
     assert "'access_expired', 'ai_request')" in sql  # 0006: support audit events
     assert "INSERT INTO temporary_access_requests" not in sql and "INSERT INTO notifications" not in sql  # start empty

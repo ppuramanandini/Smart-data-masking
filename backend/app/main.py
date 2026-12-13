@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import __version__
 from app.api.routes import (
     admin, admin_datasets, admin_fraud, admin_monitoring, admin_policies, admin_support, analyst, auth, data, fraud, health, knowledge,
-    notifications, support,
+    notifications, source_data, support,
 )
 from app.auth.audit import AuditWriter
 from app.auth.service import AuthService
@@ -25,6 +25,7 @@ from app.core.clock import Clock
 from app.core.config import Settings, get_settings
 from app.core.errors import install_error_handlers
 from app.core.middleware import install_middleware
+from app.db import relocation
 from app.db.session import Database
 from app.fraud import runtime as fraud_runtime
 from app.fraud.assistant import FraudAssistant
@@ -39,6 +40,7 @@ from app.services.blind_check import BlindCheckService
 from app.services.notifications import NotificationService
 from app.services.protected_data import ProtectedDataService
 from app.services.records import RecordsService
+from app.services.source_data import SourceDataService
 from app.services.support import SupportService
 from app.services.user_admin import UserAdminService
 
@@ -50,6 +52,7 @@ CORS_HEADERS = ["Authorization", "Content-Type", "X-Requested-With", "X-CSRF-Tok
 
 def create_app(settings: Settings | None = None, *, clock: Clock | None = None) -> FastAPI:
     settings = settings or get_settings()
+    relocation.apply(settings)  # Task 09: application tables relocated by an operator import (configuration only)
     clock = clock or Clock()
     database = Database(settings)
     audit = AuditWriter(lambda: database.engine, clock)
@@ -114,6 +117,8 @@ def create_app(settings: Settings | None = None, *, clock: Clock | None = None) 
     app.state.fraud = fraud_runtime.build(
         lambda: database.engine, audit, clock, settings, app.state.privacy, app.state.protected_data, app.state.notifications
     )
+    # Task 09: the nine imported source-dataset tables, read through the same privacy engine and audit.
+    app.state.source_data = SourceDataService(lambda: database.engine, app.state.privacy, audit, app.state.records)
     app.state.fraud_assistant = FraudAssistant(app.state.ai_gateway, app.state.fraud.cases, app.state.fraud.knowledge)
     app.state.monitoring = MonitoringService(
         lambda: database.engine, database, clock, app.state.policy_admin, app.state.user_admin
@@ -122,7 +127,7 @@ def create_app(settings: Settings | None = None, *, clock: Clock | None = None) 
     # Admin request bodies can hold passwords: their 422 responses never echo submitted values either.
     # Support requests carry notes and AI prompts: their 422 responses never echo submitted values either.
     install_error_handlers(app, safe_validation_paths=(*data.DATA_PATHS, ADMIN_PREFIX, support.PREFIX, "/api/v1/notifications", analyst.PREFIX,
-                                                       fraud.PREFIX, knowledge.PREFIX))
+                                                       fraud.PREFIX, knowledge.PREFIX, source_data.PREFIX))
     install_middleware(app)
     # Narrow CORS: only the explicitly configured origins (default: the local Vite dev server).
     # In local development the SPA normally calls the API through the Vite proxy (same origin), so CORS
@@ -151,4 +156,5 @@ def create_app(settings: Settings | None = None, *, clock: Clock | None = None) 
     app.include_router(fraud.router)
     app.include_router(knowledge.router)
     app.include_router(admin_fraud.router)
+    app.include_router(source_data.router)
     return app

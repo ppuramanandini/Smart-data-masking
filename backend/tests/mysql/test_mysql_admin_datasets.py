@@ -200,7 +200,8 @@ def test_wrong_media_type_is_refused(env, content_type):
 @pytest.mark.parametrize(
     "params",
     [{"resource": "users"}, {"resource": "auth_sessions"}, {"resource": "customers; DROP TABLE users"}, {"display_name": ""},
-     {"filename": "../../secret.csv"}, {"filename": "book.xlsx"}, {"database": "nishjay_dev"}],
+     {"filename": "../../secret.csv"}, {"filename": "book.xls"}, {"database": "nishjay_dev"},
+     {"resource": "src_users"}, {"resource": "legacy_20261030_171628_customers"}],  # Task 10: .xlsx names are allowed now
 )  # fmt: skip
 def test_upload_parameters_cannot_choose_tables_paths_or_databases(env, params):
     admin = env.login()
@@ -458,3 +459,165 @@ def test_pii_findings_list_across_datasets_with_filters_and_no_values(env):
 @pytest.mark.parametrize("role", NON_ADMIN)
 def test_pii_findings_are_admin_only(env, role):
     assert env.login(role).get(f"{ADMIN}/pii-findings").status_code == 403
+
+
+def test_mismatched_header_is_reported_by_exact_column_names_and_nothing_is_staged(env):
+    """Task 10: a file with another schema (the B1 customers.csv header) is rejected with EVERY problem named, so the
+    administrator sees exactly which columns do not exist in the target and which required ones are missing."""
+    header = ("customer_id,cust_nm,gender,dob_dt,mob_no,emailid,addr_line1,addr_line2,city,state,pincode,pita_nm,alt_mob,"
+              "occupation,segment,risk_cat,home_branch,customer_since,preferred_lang,last_login_ts")  # fmt: skip
+    row = "CIF-0001,Test Person,M,1990-01-01,+91 90000 00000,t@example.test,1 Road,,Pune,MH,411001,Test Parent,,Engineer,Retail,LOW,BR001,2020-01-01,en,2026-10-01 10:00:00"
+    admin = env.login()
+    r = env.upload(admin, "customers", csv(header, row, row.replace("CIF-0001", "CIF-0002")).encode())
+    assert r.status_code == 422 and r.json()["code"] == "validation_failed"
+    problems = [(p["code"], p["column"]) for p in r.json()["errors"]]
+    assert ("unknown_column", "customer_id") == problems[0] and ("unknown_column", "last_login_ts") in problems
+    assert ("missing_required_column", "account_number") in problems and ("missing_required_column", "balance") in problems
+    assert len(problems) == r.json()["error_count"] == 26
+    assert env.scalar("SELECT COUNT(*) FROM dataset_staging_rows") == 0 and env.scalar("SELECT status FROM datasets") == "rejected"
+    stored = env.scalar("SELECT errors FROM datasets")
+    assert "Test Person" not in stored and "90000" not in stored  # names of columns only, never cell values
+
+
+def test_any_csv_can_be_uploaded_for_pii_review_and_is_never_imported(env):
+    """Task 10: the PII-review target accepts a file of any schema (here the B1 customers.csv header), keeps every column
+    and row in staging, scans it and shows a masked preview; it can be discarded but never imported anywhere."""
+    header = ("customer_id,cust_nm,gender,dob_dt,mob_no,emailid,addr_line1,addr_line2,city,state,pincode,pita_nm,alt_mob,"
+              "occupation,segment,risk_cat,home_branch,customer_since,preferred_lang,last_login_ts")  # fmt: skip
+    rows = [f"CIF-{i:04d},Test Person {i},M,1990-01-01,+91 90000 0{i:04d},t{i}@example.test,1 Road,,Pune,MH,411001,Parent,,Engineer,"
+            f"Salaried,LOW,BR001,2020-01-01,en,2026-10-01 10:00:00" for i in range(1, 6)]  # fmt: skip
+    admin = env.login()
+    r = env.upload(admin, "pii_review", csv(header, *rows).encode(), name="B1 customers (review)")
+    assert r.status_code == 201, r.text
+    d = r.json()["dataset"]
+    assert (d["status"], d["validation_status"], d["pii_scan_status"]) == ("validated", "passed", "completed")
+    assert d["resource"] == "pii_review" and d["row_count"] == 5 and d["column_count"] == 20 and d["columns"] == header.split(",")
+    assert env.scalar("SELECT COUNT(*) FROM dataset_staging_rows WHERE dataset_id = :i", i=d["id"]) == 5
+    staged = env.scalar("SELECT payload FROM dataset_staging_rows WHERE dataset_id = :i ORDER BY `row_number` LIMIT 1", i=d["id"])
+    assert "Test Person 1" in staged and "last_login_ts" in staged  # every column and value kept
+    detail = admin.get(f"{ADMIN}/datasets/{d['id']}").json()
+    assert {(f["column_name"] if "column_name" in f else f["column"], f["category"]) for f in detail["pii_findings"]} >= {("mob_no", "phone"), ("emailid", "email")}
+    preview = admin.get(f"{ADMIN}/datasets/{d['id']}/preview").json()
+    assert preview["columns"] == header.split(",") and "Test Person" not in str(preview) and "example.test" not in str(preview)
+    imp = env.unsafe(admin, "POST", f"{ADMIN}/datasets/{d['id']}/import")
+    assert imp.status_code == 409 and imp.json()["code"] == "not_importable"
+    assert env.scalar("SELECT COUNT(*) FROM customers") == 0  # nothing reached any application table
+    again = env.upload(admin, "pii_review", csv(header, *rows).encode(), name="again")
+    assert again.status_code == 409 and again.json()["ref_id"] == d["id"]  # the same rows are not staged twice
+    assert [x["id"] for x in admin.get(f"{ADMIN}/datasets", params={"resource": "pii_review"}).json()["items"]] == [d["id"]]
+    assert env.unsafe(admin, "POST", f"{ADMIN}/datasets/{d['id']}/discard").status_code == 200
+    assert env.scalar("SELECT COUNT(*) FROM dataset_staging_rows") == 0
+    support = env.login(RoleCode.SUPPORT)
+    assert env.upload(support, "pii_review", csv(header, *rows).encode()).status_code == 403  # administrators only
+
+
+# ======================================================================== Task 10: source datasets, automatic detection, Excel
+
+B1_HEADER = ("customer_id,cust_nm,gender,dob_dt,mob_no,emailid,addr_line1,addr_line2,city,state,pincode,pita_nm,alt_mob,"
+             "occupation,segment,risk_cat,home_branch,customer_since,preferred_lang,last_login_ts")  # fmt: skip
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def b1_rows(n: int, start: int = 1) -> list[list[str]]:
+    return [[f"CIF-{i:04d}", f"Test Person {i}", "M", "1990-01-01", f"+91 90000 0{i:04d}", f"t{i}@example.test", "1 Road", "",
+             "Pune", "MH", "411001", "Parent", "", "Engineer", "Salaried", "LOW", "BR001", "2020-01-01", "en",
+             "2026-10-01 10:00:00"] for i in range(start, start + n)]  # fmt: skip
+
+
+def b1_csv(n: int = 5, start: int = 1) -> bytes:
+    return csv(B1_HEADER, *(",".join(r) for r in b1_rows(n, start))).encode()
+
+
+def test_import_format_lists_the_source_datasets_and_both_file_types(env):
+    fmt = env.login().get(f"{ADMIN}/datasets/import-format").json()
+    assert XLSX in fmt["media_types"] and "text/csv" in fmt["media_types"]
+    sources = {s["resource"]: s for s in fmt["sources"]}
+    assert len(sources) == 9 and sources["src_customers"]["columns"] == B1_HEADER.split(",")
+    assert sources["src_cards"]["label"] == "Cards" and sources["src_cards"]["table"] == "cards"
+
+
+def test_a_b1_file_is_detected_stored_as_its_source_dataset_and_never_imported(env):
+    """Task 10: "Detect automatically" stores the B1 customers layout as the imported source dataset src_customers:
+    validated against exactly its columns, PII-scanned with its classification, staged with a masked preview. The
+    source table itself is read-only, so the dataset is never imported anywhere."""
+    admin = env.login()
+    r = env.upload(admin, "auto", b1_csv(5), name="B1 customers", filename="customers.csv")
+    assert r.status_code == 201, r.text
+    d = r.json()["dataset"]
+    assert (d["resource"], d["status"], d["validation_status"], d["pii_scan_status"]) == ("src_customers", "validated", "passed", "completed")
+    assert d["row_count"] == 5 and d["column_count"] == 20 and d["columns"] == B1_HEADER.split(",") and d["error_count"] == 0
+    assert env.scalar("SELECT COUNT(*) FROM dataset_staging_rows WHERE dataset_id = :i", i=d["id"]) == 5
+    detail = admin.get(f"{ADMIN}/datasets/{d['id']}").json()
+    assert {("mob_no", "phone"), ("emailid", "email")} <= {(f["column"], f["category"]) for f in detail["pii_findings"]}
+    for preview in (r.json()["preview"]["rows"], admin.get(f"{ADMIN}/datasets/{d['id']}/preview").json()["rows"]):
+        assert "Test Person" not in str(preview) and "example.test" not in str(preview) and "90000" not in str(preview)
+        assert preview[0]["segment"] == "Salaried" and preview[0]["cust_nm"] == FULL_MASK
+    imp = env.unsafe(admin, "POST", f"{ADMIN}/datasets/{d['id']}/import")
+    assert imp.status_code == 409 and imp.json()["code"] == "not_importable"
+    assert env.scalar("SELECT COUNT(*) FROM customers") == 0
+    assert [x["id"] for x in admin.get(f"{ADMIN}/datasets", params={"resource": "src_customers"}).json()["items"]] == [d["id"]]
+    assert [e["resource"] for e in env.audit("dataset_uploaded") if e["outcome"] == "success"] == ["src_customers"]
+    again = env.upload(admin, "src_customers", b1_csv(5), name="again")  # the same rows, the target chosen explicitly
+    assert again.status_code == 409 and again.json()["code"] == "duplicate_upload" and again.json()["ref_id"] == d["id"]
+
+
+def test_detect_automatically_keeps_importable_files_importable_and_stores_anything_else_for_review(env):
+    admin = env.login()
+    app_file = env.upload(admin, "auto", customers_csv(2))
+    assert app_file.status_code == 201 and app_file.json()["dataset"]["resource"] == "customers"
+    other = env.upload(admin, "auto", csv("region,quarter,score", "North,Q1,7").encode())
+    assert other.status_code == 201 and other.json()["dataset"]["resource"] == "pii_review"
+
+
+def test_a_chosen_source_dataset_reports_wrong_columns_by_exact_name(env):
+    admin = env.login()
+    r = env.upload(admin, "src_customers", customers_csv(2), name="wrong layout")
+    assert r.status_code == 422 and r.json()["code"] == "validation_failed"
+    found = {(e["column"], e["code"]) for e in r.json()["errors"]}
+    assert ("customer_ref", "unknown_column") in found and ("cust_nm", "missing_required_column") in found
+    assert env.scalar("SELECT resource FROM datasets WHERE id = :i", i=r.json()["ref_id"]) == "src_customers"
+    assert env.scalar("SELECT COUNT(*) FROM dataset_staging_rows") == 0
+
+
+def test_an_excel_workbook_goes_through_the_same_checks_as_a_csv(env):
+    from tests.xlsx_builder import date_cell, make_xlsx
+
+    admin = env.login()
+    rows = b1_rows(3)
+    book = make_xlsx([B1_HEADER.split(","), *rows])
+    first = env.upload(admin, "auto", book, name="B1 workbook", filename="customers.xlsx", content_type=XLSX)
+    assert first.status_code == 201, first.text
+    d = first.json()["dataset"]
+    assert (d["resource"], d["status"], d["row_count"], d["original_filename"]) == ("src_customers", "validated", 3, "customers.xlsx")
+    assert d["content_sha256"] == hashlib.sha256(book).hexdigest() and d["size_bytes"] == len(book)
+    # The same rows as a CSV are the same dataset (rows are compared, not bytes or formats).
+    same = env.upload(admin, "auto", csv(B1_HEADER, *(",".join(r) for r in rows)).encode())
+    assert same.status_code == 409 and same.json()["ref_id"] == d["id"]
+    # Excel's own cell types: dates and numbers arrive as ISO dates and plain digits.
+    typed = [[*r[:3], date_cell(32874), 919000000004, *r[5:]] for r in b1_rows(1, start=4)]
+    r = env.upload(admin, "src_customers", make_xlsx([B1_HEADER.split(","), *typed]), filename="typed.xlsx", content_type=XLSX)
+    assert r.status_code == 201, r.text
+    staged = env.scalar("SELECT payload FROM dataset_staging_rows WHERE dataset_id = :i", i=r.json()["dataset"]["id"])
+    assert '"dob_dt": "1990-01-01"' in staged and '"mob_no": "919000000004"' in staged
+
+
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64, "legacy_xls"), (b"name,phone\r\nA,1\r\n", "invalid_xlsx")],
+    ids=["xls", "csv-as-xlsx"],
+)
+def test_an_unreadable_workbook_is_rejected_with_its_reason(env, body, code):
+    admin = env.login()
+    r = env.upload(admin, "auto", body, filename="book.xlsx", content_type=XLSX)
+    assert r.status_code == 422 and [e["code"] for e in r.json()["errors"]] == [code]
+    assert env.scalar("SELECT resource FROM datasets WHERE id = :i", i=r.json()["ref_id"]) == "pii_review"  # nothing detected
+
+
+def test_a_macro_workbook_is_refused_and_other_spreadsheet_types_are_not_accepted(env):
+    from tests.xlsx_builder import make_xlsx
+
+    admin = env.login()
+    macro = env.upload(admin, "auto", make_xlsx([["a"], ["1"]], extra={"xl/vbaProject.bin": b"x"}), filename="m.xlsx", content_type=XLSX)
+    assert macro.status_code == 422 and macro.json()["errors"][0]["code"] == "xlsx_active_content"
+    xls = env.upload(admin, "auto", b"\xd0\xcf\x11\xe0", filename=None, content_type="application/vnd.ms-excel")
+    assert xls.status_code == 415 and "xlsx" in xls.json()["detail"]

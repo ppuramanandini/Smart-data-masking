@@ -117,5 +117,18 @@ def _build() -> dict[str, dict[str, FieldSpec]]:
 CATALOG: dict[str, dict[str, FieldSpec]] = _build()
 
 
+def _register_sources() -> None:
+    """Task 09: the nine imported source-dataset tables, as ``src_<table>`` resources (app.privacy.source_catalog)."""
+    from app.privacy.source_catalog import SOURCE_TABLES, field_of
+
+    for table in SOURCE_TABLES.values():
+        CATALOG[table.resource] = {
+            field_of(col): FieldSpec(FieldKind(kind), Sensitivity(level) if level else None) for col, (kind, level) in table.columns.items()
+        }
+
+
+_register_sources()
+
+
 def field_spec(resource: str, field: str) -> FieldSpec | None:
     return CATALOG.get(resource, {}).get(field)

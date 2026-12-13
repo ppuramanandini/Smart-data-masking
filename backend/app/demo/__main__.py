@@ -6,6 +6,7 @@
     python -m app.demo ai-check                                    # ONE synthetic request through the privacy gateway
     python -m app.demo fraud-cases --actor-email admin@your.bank   # Task 08: preview; --yes creates one case per open alert
     python -m app.demo knowledge   --actor-email admin@your.bank   # Task 08: preview; --yes uploads + indexes synthetic documents
+    python -m app.demo source-policies --actor-email admin@your.bank  # Task 09: preview; --yes creates ADMIN read rules for src_*
 
 The target database is the one in ``DATABASE_URL`` (its name is printed first). Nothing is written without ``--yes``.
 ``seed`` and ``policies`` only ever INSERT what is missing: no update, no delete, no user or role change, and they are
@@ -65,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
         s = sub.add_parser(name)
         s.add_argument("--actor-email", required=True, help="an active administrator; the change is audited under this account")
         s.add_argument("--yes", action="store_true", help="actually write (otherwise only the preview is shown)")
-    for name in ("fraud-cases", "knowledge"):  # Task 08
+    for name in ("fraud-cases", "knowledge", "source-policies"):  # Task 08 / Task 09
         s = sub.add_parser(name)
         s.add_argument("--actor-email", required=True, help="an active administrator; the change is audited under this account")
         s.add_argument("--yes", action="store_true", help="actually write (otherwise only the preview is shown)")
@@ -73,6 +74,9 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     settings = Settings()
+    from app.db import relocation
+
+    relocation.apply(settings)
     if args.cmd == "ai-check":
         from app.services.ai_gateway import AiGateway, GroqClient
 
@@ -103,6 +107,8 @@ def main(argv: list[str] | None = None) -> int:
             print("--actor-email must name an active administrator.", file=sys.stderr)
             return 3
         audit = AuditWriter(lambda: engine, Clock())
+        if args.cmd == "source-policies":
+            return _source_policies(args, engine, settings, audit, actor)
         if args.cmd in ("fraud-cases", "knowledge"):
             return _fraud_command(args, engine, settings, audit, actor)
         if args.cmd == "seed":
@@ -132,6 +138,23 @@ def main(argv: list[str] | None = None) -> int:
         return 5
     finally:
         engine.dispose()
+
+
+def _source_policies(args: argparse.Namespace, engine, settings: Settings, audit: AuditWriter, actor: int) -> int:  # noqa: ANN001
+    """Task 09: administrator read rules for the imported source datasets (create-only; no other role)."""
+    from app.demo import source_policies
+
+    p = source_policies.plan(engine)
+    print(f"Source-dataset admin rules -> database '{engine.url.database}': {p['total']} rules; {len(p['create'])} to create, {p['present']} already present (kept unchanged)")
+    if not args.yes:
+        print("Preview only: nothing was written. Re-run with --yes to create the missing administrator rules.")
+        return 2
+    if settings.app_env == "production":
+        print("Refusing to create demo policies when APP_ENV=production.", file=sys.stderr)
+        return 2
+    n = source_policies.apply(engine, PolicyAdminService(lambda: engine, audit, Clock()), actor_id=actor)
+    print(f"Created {n} administrator rule(s). No rule for any other role was created or changed.")
+    return 0
 
 
 def _fraud_command(args: argparse.Namespace, engine, settings: Settings, audit: AuditWriter, actor: int) -> int:  # noqa: ANN001

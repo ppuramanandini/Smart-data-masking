@@ -151,7 +151,7 @@ def test_migration_0009_tables_constraints_and_guarded_downgrade(mysql_url, mysq
     reset_schema(mysql_url, mysql_engine)
     try:
         with mysql_engine.connect() as c:
-            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == HEAD_REVISION == "0009"
+            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == HEAD_REVISION  # 0009 or later (Task 10: 0011)
         tables = set(inspect(mysql_engine).get_table_names())
         assert {"fraud_cases", "investigation_executions", "investigation_events", "knowledge_documents", "knowledge_chunks"} <= tables
         e = make_env(mysql_url, mysql_engine)
@@ -169,6 +169,7 @@ def test_migration_0009_tables_constraints_and_guarded_downgrade(mysql_url, mysq
             c.exec_driver_sql(doc.format(v=1, s="uploaded", u=uid))
         with pytest.raises(RuntimeError, match="knowledge_documents contains rows"):
             command.downgrade(alembic_config(mysql_url), "0008")
+        command.upgrade(alembic_config(mysql_url), "head")  # Task 10: the (empty) 0011 and 0010 steps were undone before 0009 refused
         command.check(alembic_config(mysql_url))
         e.close()
         command.downgrade(alembic_config(mysql_url, allow_data_loss=True), "0008")

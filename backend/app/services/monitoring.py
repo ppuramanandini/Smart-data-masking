@@ -106,6 +106,8 @@ class MonitoringService:
                                              .where(RULES.c.is_active.is_(True)).group_by(RULES.c.resource)).all())  # fmt: skip
             tables = []
             for resource, fields in CATALOG.items():
+                if resource not in IMPORT_SPECS:  # imported source datasets (src_*) are not application tables
+                    continue
                 table = IMPORT_SPECS[resource].table
                 tables.append({
                     "resource": resource, "rows": conn.execute(select(func.count()).select_from(table)).scalar_one(),
